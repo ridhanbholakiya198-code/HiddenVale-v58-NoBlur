@@ -1,1 +1,1 @@
-HiddenVale final: FPS/meter HUD hidden, QUALITY button kept (AUTO/LOW/MED/HIGH).
+HiddenVale: loader fixes (no easing tail, GPU-timed bake slices), fps text hidden, planet bake 2048x1024.
