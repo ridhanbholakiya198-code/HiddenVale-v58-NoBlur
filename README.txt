@@ -1,1 +1,1 @@
-HiddenVale v58 = v57 minus all CSS backdrop-filter blur (HUD glass). Test: does live fps rise?
+HiddenVale final: FPS/meter HUD hidden, QUALITY button kept (AUTO/LOW/MED/HIGH).
