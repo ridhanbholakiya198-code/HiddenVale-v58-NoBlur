@@ -983,8 +983,18 @@ void main(){
     float pd=step(ds,rad)*step(.12,abs(sin((a-h11(c+1.)*6.)*.5)));
     vec3 pc=mix(vec3(.05,.22,.04),vec3(.15,.4,.08),textureLod(NZ,d*.08,0.).r)*(.85+.15*sin(a*14.));
     pc=pc*(SC*.35*SUN.y+.12);
-    if(h11(c+8.)>.7&&ds<.13)pc=vec3(1.,.6,.75)*(.6+SUN.y);
+    if(h11(c+8.)>.7&&ds<.13)pc=vec3(1.,.90,.66)*(.6+SUN.y);
     col=mix(col,pc,pd);
+  }
+  // Warm golden radiance shimmer on water ripples around the Sacred Golden Tree island
+  {
+    vec2 gdv=w-vec2(-11.2,14.0);
+    float gd2=dot(gdv,gdv);
+    if(gd2<2200.){
+      float gGlow=exp(-gd2*.0048)*mix(1.0,.35,uGold);
+      float gSpec=pow(max(dot(rr,normalize(vec3(-11.2,7.2,14.0)-p)),0.),16.)*exp(-gd2*.0024)*mix(.72,.22,uGold);
+      col+=vec3(1.0,.68,.18)*(gGlow*.09+gSpec*.52);
+    }
   }
   for(int i=3;i<5;i++){vec2 dv=w-WM[i].xz;col+=vec3(.7,.8,.85)*exp(-dot(dv,dv)*.012)*(.35+.65*textureLod(NZ,(w*2.5+T*.8)/64.,0.).r)*.6;}
 
@@ -1054,7 +1064,7 @@ void main(){
 
 const MESH_FS=COMMON+GCONST+SHARED_ATMO+`
 uniform vec3 P;
-uniform float T,TO,uMatKind; // 0=bark, 1=frond/leaf, 2=grass/flower, 3=stone/wood, 4=emissive/koi
+uniform float T,TO,uMatKind,uTone,uClipY; // 0=bark, 1=frond/leaf, 2=grass/flower, 3=stone/wood, 4=emissive/koi, 5=golden bark, 6=golden canopy
 uniform vec4 LP[8];
 in vec3 vW,vN,vC;
 in float vEm,vReact;
@@ -1064,6 +1074,7 @@ float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
            mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
+  if(uClipY>0.5 && vW.y<-0.02)discard;
   float s=.5+.5*sin((T+TO)*.025-.8),el=.3+.1*s,ev=.045+.03*s;
   SUN=normalize(vec3(sin(SAZ)*cos(el),sin(el),cos(SAZ)*cos(el)));
   SUNV=normalize(vec3(sin(SAZ)*cos(ev),sin(ev),cos(SAZ)*cos(ev)));
@@ -1116,8 +1127,57 @@ void main(){
     float L=exp(-dot(ld,ld)*.026)*LP[i].w;
     col+=alb*vec3(1.,.65,.32)*L*.95;
   }
-  // Emissive cores (waystone flames, glowing flowers, koi)
-  if(vEm>0.01){
+  // Warm golden tree light bounce onto nearby bridge, island sand, rocks, lotus & foliage
+  if(uMatKind<4.5){
+    vec3 gtd=vW-vec3(-11.2,5.6,14.0);
+    float gtd2=dot(gtd,gtd);
+    if(gtd2<780.){
+      float gtL=exp(-gtd2*.0054)*mix(1.0,.32,uGold);
+      float gtN=.38+.62*max(dot(n,-gtd*inversesqrt(max(gtd2,1e-4))),0.);
+      col+=alb*vec3(1.0,.72,.24)*gtL*gtN*.82;
+    }
+  }
+
+  // Sacred Golden Tree Bark & Glowing Branches (matKind == 5) — sculpted bronze-gold relief + glowing sap veins
+  if(uMatKind>4.5 && uMatKind<5.5){
+    vec3 bq=vW*vec3(4.8,1.9,4.8);
+    float barkN=n3(bq)*.60+n3(bq*2.9)*.40;
+    float fineN=td<30.?n3(vW*vec3(14.0,5.2,14.0)):.5;
+    float ridge=smoothstep(.20,.82,barkN);
+    // Flowing luminous golden sap veins rising through bark crevices
+    float veinN=n3(vW*vec3(3.4,1.15,3.4)+vec3(0.,-T*.15,0.));
+    float veins=smoothstep(.64,.88,veinN)*(.76+.24*sin(T*1.35-vW.y*.70));
+    float hUp=clamp((vW.y-0.6)/8.5,0.,1.);
+    // Directional light from canopy heart above so every flute & root arch has crisp 3D shadow/highlight
+    vec3 toHeart=normalize(vec3(-11.0,7.8,14.1)-vW);
+    float heartLit=.36+.64*max(dot(n,toHeart),0.);
+    float fres=pow(clamp(1.-max(dot(n,-rd),0.),0.,1.),2.6);
+    float nightGain=mix(1.0,.72,uGold);
+    vec3 barkBody=vC*(.22+.52*ridge+.14*fineN)*heartLit;
+    vec3 veinCol=mix(vec3(1.0,.68,.16),vec3(1.0,.92,.56),hUp);
+    vec3 rimCol=mix(vec3(1.0,.74,.22),vec3(1.0,.95,.68),hUp);
+    col=col*.16 + barkBody*(.52+hUp*.34)*nightGain
+        + veinCol*veins*(.36+.24*hUp)*nightGain
+        + rimCol*fres*(.28+.30*hUp)*nightGain
+        + vec3(1.0,.82,.36)*pow(hUp,2.6)*.16*nightGain;
+  } else if(uMatKind>5.5){
+    // Sacred Golden Canopy Foliage (matKind == 6) — deep burnished amber-gold outer leaves + glowing pale-gold inner heart
+    float l1=n3(vW*3.6), l2=td<34.?n3(vW*11.0):.5;
+    float tex=.52+.56*l1+.22*l2;
+    float shim=.94+.10*sin(T*1.65+vW.x*1.15+vW.z*.95+vW.y*.65);
+    vec3 heartP=vec3(-11.0,7.8,14.1);
+    vec3 fromH=vW-heartP;
+    float heartD=length(fromH);
+    float heartW=exp(-heartD*heartD*.095);
+    // 3D leaf-cluster self-shading (outward/upward faces catch gold, undersides keep warm amber-bronze depth)
+    float lit3d=.48+.52*clamp(dot(n,normalize(vec3(0.,.65,0.)-fromH*.18))*.5+.5,0.,1.);
+    float fres=pow(clamp(1.-max(dot(n,-rd),0.),0.,1.),2.2);
+    float nightGain=mix(1.0,.74,uGold);
+    vec3 leafCol=vC*tex*shim*lit3d;
+    col=col*.14 + leafCol*(.62+heartW*.72)*nightGain
+        + mix(vec3(1.0,.62,.10),vec3(1.0,.94,.60),heartW)*(fres*.28+heartW*.48)*nightGain;
+  } else if(vEm>0.01){
+    // Emissive cores (waystone flames, glowing flowers, koi, lanterns, falling golden leaves)
     col=mix(col, vC*(1.35+vEm*.9), clamp(vEm,0.,1.));
   }
 
@@ -1126,7 +1186,8 @@ void main(){
   vec3 fc=skyb(normalize(vec3(rd.x,abs(rd.y)*.35+.03,rd.z)));
   fc+=SC*pow(max(dot(rd,SUNV),0.),8.)*.03;
   col=mix(col,fc,d);
-  if(!(col.r>=0.&&col.g>=0.&&col.b>=0.))col=vec3(0.);O=vec4(tonemap(col),td);
+  if(!(col.r>=0.&&col.g>=0.&&col.b>=0.))col=vec3(0.);
+  O=vec4(uTone>0.5?tonemap(col):col,td);
 }`;
 
 // ---- Additive Soft Glow Sprites (Fireflies, Lantern Halos, Shooting Star) ----
@@ -1889,9 +1950,9 @@ const gnd=(x,z)=>{let h=ter(x,z);if(!PK)return h;const [u,v]=uv(x,z);
   const d=Math.hypot(x-CX,z-CZ);if(Math.hypot(x-CX+1.2,z-CZ)<1.38)return 30;return d<6?Math.max(h,d<5?TOP:.35):h};
 const railHit=(x,z)=>{if(!PK)return false;const [u,v]=uv(x,z),[u0,v0]=uv(px,pz);
   return u0>6.5&&u0<SD-1&&Math.abs(v0)<1.1&&Math.abs(v)>=1};
-let pkPetal,pkLant;const PD=[],LD=[];
+let pkPetal,pkLant;const PD=[],LD=[],REF_BATCHES=[];
 if(PK){
-  const r=rng(99), wood=makeGeo(), treeWood=makeGeo(), sandGeo=makeGeo(), deck=makeGeo(), bloom=makeGeo(), lamp=makeGeo(), rock=makeGeo(), leaf=makeGeo();
+  const r=rng(99), wood=makeGeo(), treeWood=makeGeo(), sandGeo=makeGeo(), deck=makeGeo(), bloom=makeGeo(), lamp=makeGeo(), rock=makeGeo(), leaf=makeGeo(), lotusBloom=makeGeo();
   const RED=[.34,.035,.024], BR=[.11,.07,.05], PL=[.27,.17,.11], ST=[.2,.2,.23], GOLD=[.5,.33,.09];
   const limb=(g,a,b,r0,r1,c,n0)=>{const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],l=Math.hypot(...d)||1,n=d.map(q=>q/l),S=n0||(r0>.2?14:8);
     let p=Math.abs(n[1])<.9?[-n[2],0,n[0]]:[0,n[2],-n[1]];const pl=Math.hypot(...p);p=p.map(q=>q/pl);
@@ -1902,24 +1963,25 @@ if(PK){
   const boulder=(x,y,z,sx,sy,sz,c)=>{const o=r()*9;surf(rock,8,12,(u,v)=>{const p=u*Math.PI,t=v*6.283185,
     k=1+.16*Math.sin(3*t+o)*Math.sin(2*p+o)+.08*Math.sin(5*t-o)*Math.sin(4*p);
     return[x+Math.sin(p)*Math.cos(t)*sx*k,y+Math.cos(p)*sy*k,z+Math.sin(p)*Math.sin(t)*sz*k]},c)};
-  // island: warm moonlit earth/pebbly sand + baked pink canopy glow (uses uMatKind=2 so zero green moss stain!)
+  // Island: warm moonlit earth/pebbly sand + rich baked golden canopy light pool
   const islPt=(u,v)=>{const t=v*6.283185,d=u*6.5*(1+.035*Math.sin(t*5)+.025*Math.sin(t*11));
     return[CX+Math.cos(t)*d,u<.7?TOP-.06*u+.04*Math.sin(t*9)*u:TOP-3.2*Math.pow((u-.7)/.3,1.6)-.04,CZ+Math.sin(t)*d]};
   const islCol=p=>{
     const u=Math.min(1,Math.hypot(p[0]-CX,p[2]-CZ)/6.5);
     const grain=.92+.14*Math.sin(p[0]*3.7+p[2]*2.9)*Math.cos(p[2]*4.1-p[0]*2.3);
     const damp=u>.62?1-.35*Math.min(1,(u-.62)/.3):1;
-    let cr=.46*grain*damp, cg=.33*grain*damp, cb=.25*grain*damp;
-    // Warm-pink light pool cast downward from the glowing sakura canopy onto the sand
+    let cr=.40*grain*damp, cg=.29*grain*damp, cb=.19*grain*damp;
+    // Warm golden light pool cast downward from the Sacred Golden Tree onto the island sand
     const dt2=(p[0]-(CX-1.2))**2+(p[2]-CZ)**2;
-    const pinkPool=Math.exp(-dt2/16.0);
-    cr=cr*(1-pinkPool*.38)+.86*pinkPool*.38;
-    cg=cg*(1-pinkPool*.38)+.38*pinkPool*.38;
-    cb=cb*(1-pinkPool*.38)+.56*pinkPool*.38;
-    // Subtle warm lantern bounce near bridge landing
+    const goldPool=Math.exp(-dt2/19.0);
+    const innerPool=Math.exp(-dt2/5.0);
+    cr=cr*(1-goldPool*.48)+.96*goldPool*.48 + .16*innerPool;
+    cg=cg*(1-goldPool*.48)+.64*goldPool*.48 + .10*innerPool;
+    cb=cb*(1-goldPool*.48)+.18*goldPool*.48 + .02*innerPool;
+    // Warm lantern bounce near bridge landing
     const bl=uv(p[0],p[2]);
     const bridgePool=Math.exp(-((bl[0]-B0)**2+bl[1]**2)/5.5);
-    cr+=.22*bridgePool; cg+=.12*bridgePool; cb+=.05*bridgePool;
+    cr+=.22*bridgePool; cg+=.13*bridgePool; cb+=.04*bridgePool;
     return [cr,cg,cb];
   };
   for(let i=0;i<12;i++)for(let j=0;j<72;j++){
@@ -1930,45 +1992,55 @@ if(PK){
   for(let i=0;i<44;i++){const a=i/44*6.283,d=5.95+r()*.65,bx=CX+Math.cos(a)*d,bz=CZ+Math.sin(a)*d,m=uv(bx,bz);
     if(Math.abs(m[1])<2.5 && m[0]>0) continue;
     const z=.25+r()*.48;boulder(bx,.04,bz,z,z*.68,z*.84,ST.map(q=>q*(.7+r()*.55)))}
-  // Sparse delicate rim grasses tucked near shoreline (keep warm sandy center clean)
+  // Sparse delicate rim grasses tucked near shoreline (keep warm golden sandy center clean)
   for(let i=0;i<190;i++){const a=r()*6.283,d=4.35+r()*1.45,x=CX+Math.cos(a)*d,z=CZ+Math.sin(a)*d,m=uv(x,z);
     if(Math.abs(m[1])<2.1 && m[0]>0) continue;
     const h=.16+r()*.26;
     pushTri(leaf,[x-.032,TOP-.09,z],[x+.032,TOP-.09,z],[x+(r()-.5)*.2,TOP+h,z+(r()-.5)*.2],[.09,.22,.06],[.09,.22,.06],[.26,.48,.13],0,0,1)}
-  // Scattered fallen pink sakura petals resting across the sandy tree island
-  for(let i=0;i<260;i++){
-    const a=r()*6.283,d=1.05+Math.sqrt(r())*4.6,x=CX+Math.cos(a)*d,z=CZ+Math.sin(a)*d;
-    const u=Math.min(.68,d/6.5),py=TOP-.06*u+.025,ps=.048+r()*.048,pa=r()*6.283;
-    const pc=[[0.94,.34,.56],[0.98,.54,.72],[0.88,.26,.48]][i%3];
-    const dx=Math.cos(pa)*ps,dz=Math.sin(pa)*ps,rx=-dz*.7,rz=dx*.7;
-    pushQuad(bloom,[x-dx,py,z-dz],[x+rx,py+.008,z+rz],[x+dx,py,z+dz],[x-rx,py+.008,z-rz],pc,pc,pc,pc,0,0,0,0);
+  // Scattered fallen glowing golden leaves resting across the sandy island & nestled around roots
+  const GOLD_FALLEN=[[1.0,.72,.16],[.92,.50,.08],[1.0,.84,.34],[.82,.38,.05]];
+  for(let i=0;i<290;i++){
+    const a=r()*6.283,d=0.95+Math.sqrt(r())*4.75,x=CX-1.2*(d<2.6?1:0.35)+Math.cos(a)*d,z=CZ+Math.sin(a)*d;
+    const dd=Math.hypot(x-CX,z-CZ); if(dd>5.65) continue;
+    const u=Math.min(.68,dd/6.5),py=TOP-.06*u+.024,ps=.052+r()*.052,pa=r()*6.283;
+    const pc=GOLD_FALLEN[i%4], pcTip=[Math.min(1,pc[0]*1.06),Math.min(1,pc[1]*1.10),Math.min(1,pc[2]*1.15)];
+    const dx=Math.cos(pa)*ps*1.35,dz=Math.sin(pa)*ps*1.35,rx=-Math.sin(pa)*ps*.50,rz=Math.cos(pa)*ps*.50;
+    pushQuad(bloom,[x-dx,py+.012,z-dz],[x+rx,py+.002,z+rz],[x+dx,py+.014,z+dz],[x-rx,py+.002,z-rz],pc,pcTip,pc,pcTip,0,0,0,0);
   }
-  // bada tree (seamless parallel-transport tubes + fluted buttress + organic ground-hugging roots + bark shader)
+
+  // =========================================================================
+  // SACRED GOLDEN TREE (Erdtree-inspired: sculpted bronze-gold glowing trunk,
+  // intricate 3-tier root system, 5-bough organic domed filigree canopy,
+  // curved luminous twigs, hanging golden leaf cascades & 3D leaf sprays!)
+  // =========================================================================
   const vsub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
   const vadd=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
   const vmul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
   const vdot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
   const vcross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const vnorm=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]};
-  const barkCol=(t,ang,y,disp,isRoot)=>{
-    const furrow=Math.max(0,Math.min(1,.5+disp*3.4));
-    const grain=.5+.5*Math.sin(ang*11+y*3.2)*Math.cos(y*6.5-ang*4);
-    const baseDark=Math.max(0,Math.min(1,1-(y-TOP)/2.4));
-    const lent=Math.max(0,Math.sin(y*19+ang*2.1)-.72)*2.2;
-    let cr=(.16+.10*furrow+.03*grain)+lent*.045;
-    let cg=(.105+.068*furrow+.022*grain)+lent*.032;
-    let cb=(.092+.055*furrow+.018*grain)+lent*.024;
-    if(isRoot){const ao=.74+.26*Math.max(0,Math.min(1,(y-(TOP-.08))/.85));cr*=ao;cg*=ao;cb*=ao;}
-    const mo=baseDark*baseDark*(.22+.22*Math.max(0,Math.sin(ang*3+y*4)));
-    cr=cr*(1-mo)+.09*mo;cg=cg*(1-mo)+.12*mo;cb=cb*(1-mo)+.07*mo;
-    // Warm-pink glow reflected downward from the glowing sakura canopy onto bark & roots
-    const canopyGlow=Math.max(0,Math.min(1,.28+(y-TOP)/5.2*.72));
-    cr+=.28*canopyGlow; cg+=.085*canopyGlow; cb+=.16*canopyGlow;
-    return [cr,cg,cb];
+  const barkCol=(t,ang,y,disp,isRoot,isTwig)=>{
+    const furrow=Math.max(0,Math.min(1,.5+disp*3.8));
+    const grain=.5+.5*Math.sin(ang*12+y*3.8)*Math.cos(y*7.4-ang*5);
+    const hNorm=Math.max(0,Math.min(1,(y-TOP)/8.8));
+    // Rich sculpted burnished bronze-gold in crevices, warm luminous antique gold on ridges
+    let cr=.38+.44*furrow+.06*grain + hNorm*.18;
+    let cg=.22+.36*furrow+.05*grain + hNorm*.24;
+    let cb=.06+.14*furrow+.02*grain + hNorm*.22;
+    if(isRoot){
+      const ao=.52+.48*Math.max(0,Math.min(1,(y-(TOP-.08))/.95));
+      cr*=ao; cg*=ao*.94; cb*=ao*.82;
+    }
+    if(isTwig){
+      cr=Math.min(1,cr*1.12+.12);
+      cg=Math.min(1,cg*1.14+.12);
+      cb=Math.min(1,cb*1.10+.08);
+    }
+    return [Math.min(1,cr),Math.min(1,cg),Math.min(1,cb)];
   };
-  const tube=(g,pts,rads,S,rf,isRoot)=>{
+  const tube=(g,pts,rads,S,rf,isRoot,isTwig,windW)=>{
     const R=pts.length,rings=[],norms=[],cols=[];
-    let U=null,V=null,prevT=null;
+    let U=null,V=null;
     for(let i=0;i<R;i++){
       const t=i/(R-1);
       const tan=vnorm(i===0?vsub(pts[1],pts[0]):i===R-1?vsub(pts[R-1],pts[R-2]):vsub(pts[i+1],pts[i-1]));
@@ -1979,140 +2051,220 @@ if(PK){
         const ax=vdot(U,tan);
         U=vnorm(vsub(U,vmul(tan,ax)));V=vnorm(vcross(tan,U));
       }
-      prevT=tan;
       const ring=[],nrm=[],col=[];
       for(let s=0;s<S;s++){
         const a=s/S*6.283185;
         const dir=vadd(vmul(U,Math.cos(a)),vmul(V,Math.sin(a)));
         const dVal=rf?rf(t,a,pts[i][1]):0;
-        const rr=Math.max(.025,rads[i]*(1+dVal));
+        const rr=Math.max(.015,rads[i]*(1+dVal));
         const p=vadd(pts[i],vmul(dir,rr));
         ring.push(p);
-        // Subtle normal perturbation from adjacent ridge slope
         const da=.15,dp=(rf?(rf(t,a+da,pts[i][1])-rf(t,a-da,pts[i][1]))/(2*da):0)*rads[i];
         const side=vnorm(vcross(tan,dir));
-        const n=vnorm(vsub(dir,vmul(side,dp*1.6/Math.max(rr,.08))));
+        const n=vnorm(vsub(dir,vmul(side,dp*1.65/Math.max(rr,.06))));
         nrm.push(n);
-        col.push(barkCol(t,a,p[1],dVal,isRoot));
+        col.push(barkCol(t,a,p[1],dVal,isRoot,isTwig));
       }
       rings.push(ring);norms.push(nrm);cols.push(col);
     }
-    const pushV=(p,n,c)=>{g.pos.push(p[0],p[1],p[2]);g.nor.push(n[0],n[1],n[2]);g.col.push(c[0],c[1],c[2],0)};
+    const pushV=(p,n,c,w)=>{g.pos.push(p[0],p[1],p[2]);g.nor.push(n[0],n[1],n[2]);g.col.push(c[0],c[1],c[2],w)};
     for(let i=0;i<R-1;i++){
+      const w0=windW?(i/(R-1))*windW:0, w1=windW?((i+1)/(R-1))*windW:0;
       for(let s=0;s<S;s++){
         const s1=(s+1)%S;
         const a=rings[i][s],b=rings[i][s1],c=rings[i+1][s1],d=rings[i+1][s];
         const na=norms[i][s],nb=norms[i][s1],nc=norms[i+1][s1],nd=norms[i+1][s];
         const ca=cols[i][s],cb=cols[i][s1],cc=cols[i+1][s1],cd=cols[i+1][s];
-        pushV(a,na,ca);pushV(b,nb,cb);pushV(c,nc,cc);
-        pushV(a,na,ca);pushV(c,nc,cc);pushV(d,nd,cd);
+        pushV(a,na,ca,w0);pushV(b,nb,cb,w0);pushV(c,nc,cc,w1);
+        pushV(a,na,ca,w0);pushV(c,nc,cc,w1);pushV(d,nd,cd,w1);
       }
     }
   };
-  const tips=[], TX=CX-1.2;
-  // Seamless curved main trunk with buttress flare & organic vertical bark fluting
+  const tips=[], outerTips=[], TX=CX-1.2;
+  // Monumental spiral-fluted main trunk with sculpted buttress flare
   const rootAngs=[];
-  const NR=7;
-  for(let i=0;i<NR;i++)rootAngs.push(i/NR*6.283185+(r()-.5)*.28);
-  const tPts=[],tRads=[],TN=8;
+  const NR=8;
+  for(let i=0;i<NR;i++)rootAngs.push(i/NR*6.283185+(r()-.5)*.24);
+  const tPts=[],tRads=[],TN=12;
   for(let i=0;i<TN;i++){
     const t=i/(TN-1);
-    const y=TOP-.55+t*4.95;
-    const x=TX+Math.sin(t*2.1)*.18+t*.26;
-    const z=CZ+Math.sin(t*1.7+.8)*.12+t*.12;
+    const y=TOP-.55+t*4.65;
+    const x=TX+Math.sin(t*2.2)*.16+t*.22;
+    const z=CZ+Math.sin(t*1.8+.7)*.12+t*.10;
     tPts.push([x,y,z]);
-    const flare=Math.pow(Math.max(0,1-t/.48),2.2)*.58;
-    const taper=1-.38*t+.04*Math.sin(t*Math.PI);
-    tRads.push(.88*taper+flare*.62);
+    const flare=Math.pow(Math.max(0,1-t/.46),2.15)*.66;
+    const taper=1-.36*t+.045*Math.sin(t*Math.PI);
+    tRads.push(.95*taper+flare*.68);
   }
   const trunkRF=(t,a,y)=>{
-    const flareW=Math.pow(Math.max(0,1-t/.52),1.7);
+    const flareW=Math.pow(Math.max(0,1-t/.54),1.65);
     let fl=0;
     for(let i=0;i<rootAngs.length;i++){
       const d=Math.cos(a-rootAngs[i]);
-      fl+=Math.pow(Math.max(0,d),5)*.26*flareW;
+      fl+=Math.pow(Math.max(0,d),5)*.30*flareW;
     }
-    const twist=a+t*.9;
-    const furrow=.055*Math.sin(twist*7+y*.4)+.03*Math.sin(twist*13-y*.9)+.018*Math.sin(y*3.6+a*2);
+    const twist=a+t*1.25;
+    const furrow=.070*Math.sin(twist*8+y*.45)+.036*Math.sin(twist*15-y*.85)+.022*Math.sin(y*3.8+a*2);
     return fl+furrow;
   };
-  tube(treeWood,tPts,tRads,18,trunkRF,false);
-  // Flowing curved surface roots aligned with trunk buttresses, hugging and sinking into island soil
+  tube(treeWood,tPts,tRads,20,trunkRF,false,false,0);
+
+  // 3-Tier Intricate Surface Root System (8 primary arched roots + 7 secondary + 6 slender soil tendrils)
   const addRoot=(ang,len,rStart,yStart,seed)=>{
-    const pts=[],rads=[],RN=7;
-    const curve=(seed-.5)*.45;
+    const pts=[],rads=[],RN=8;
+    const curve=(seed-.5)*.48;
     for(let i=0;i<RN;i++){
       const t=i/(RN-1);
-      const a=ang+curve*t*t+Math.sin(t*5.2+seed*6)*.09*t;
-      const dist=.22+Math.pow(t,.88)*len;
-      // Arch cleanly out of the flared trunk, skim over soil, dive beneath ground at tip
-      const arch=Math.pow(1-t,2.3)*(yStart-TOP)+.16*Math.sin(t*Math.PI)*(1-t*.35);
-      const sink=t>.7?Math.pow((t-.7)/.3,1.6)*.48:0;
+      const a=ang+curve*t*t+Math.sin(t*5.4+seed*6)*.095*t;
+      const dist=.24+Math.pow(t,.86)*len;
+      const arch=Math.pow(1-t,2.25)*(yStart-TOP)+.17*Math.sin(t*Math.PI)*(1-t*.32);
+      const sink=t>.72?Math.pow((t-.72)/.28,1.6)*.48:0;
       const y=TOP-.04+arch-sink;
       pts.push([TX+Math.cos(a)*dist,y,CZ+Math.sin(a)*dist]);
-      rads.push(rStart*Math.pow(1-t*.78,1.15));
+      rads.push(rStart*Math.pow(1-t*.80,1.15));
     }
-    tube(treeWood,pts,rads,10,(t,a)=>.08*Math.sin(a*3+t*4+seed*9),true);
+    tube(treeWood,pts,rads,10,(t,a)=>.09*Math.sin(a*3+t*4+seed*9),true,false,0);
   };
   for(let i=0;i<NR;i++){
-    addRoot(rootAngs[i],2.05+r()*.85,.34+r()*.10,TOP+1.15+r()*.42,r());
+    addRoot(rootAngs[i],2.55+r()*.95,.40+r()*.10,TOP+1.35+r()*.42,r());
   }
-  for(let i=0;i<5;i++){
-    const a=rootAngs[i]+(rootAngs[(i+1)%NR]-rootAngs[i])*.52+(r()-.5)*.2;
-    addRoot(a,1.35+r()*.55,.17+r()*.06,TOP+.62+r()*.28,r());
+  for(let i=0;i<7;i++){
+    const a=rootAngs[i]+(rootAngs[(i+1)%NR]-rootAngs[i])*.50+(r()-.5)*.22;
+    addRoot(a,1.55+r()*.60,.19+r()*.06,TOP+.68+r()*.28,r());
   }
-  // Seamless curved branching canopy
-  const grow=(a,d,len,rad,dep)=>{
-    const bend=[(r()-.5)*.38,(dep>2?.18:.06)+(r()-.5)*.16,(r()-.5)*.38];
-    const p0=vsub(a,vmul(d,rad*.35)); // tuck base inside parent fork to avoid any seam
-    const p1=vadd(a,vadd(vmul(d,len*.34),vmul(bend,len*.22)));
-    const p2=vadd(a,vadd(vmul(d,len*.70),vmul(bend,len*.46)));
-    const p3=vadd(a,vadd(vmul(d,len),vmul(bend,len*.38)));
-    const S=dep>=3?12:dep>=2?9:7;
-    const brf=(t,ang)=>.04*Math.sin(ang*5+t*3);
-    tube(treeWood,[p0,p1,p2,p3],[rad*1.04,rad*.86,rad*.72,rad*.58],S,brf,false);
-    if(dep<3)tips.push(p3,p2);
-    if(!dep)return;
-    const base=r()*6.28;
+  for(let i=0;i<6;i++){
+    const a=r()*6.283;
+    addRoot(a,2.65+r()*.75,.10+r()*.04,TOP+.32+r()*.16,r());
+  }
+
+  // Exact Filigree Round-Crown Golden Tree (matching ae8eaa4b.jpeg: stately trunk, airy lower-mid
+  // filigree branches, wide sweeping middle vase boughs, tall rounded upper dome, fine feathery foliage!)
+  const lowerTips=[], crownTips=[];
+  const grow=(a,d,len,rad,dep,isLow)=>{
+    const upBias=isLow?(dep>=2?.24:.18):(dep>=3?.22:dep===2?.16:.08);
+    const bend=[(r()-.5)*.58, upBias+(r()-.5)*.18, (r()-.5)*.58];
+    const p0=vsub(a,vmul(d,rad*.35));
+    const p1=vadd(a,vadd(vmul(d,len*.34),vmul(bend,len*.28)));
+    const p2=vadd(a,vadd(vmul(d,len*.70),vmul(bend,len*.56)));
+    const p3=vadd(a,vadd(vmul(d,len),vmul(bend,len*.44)));
+    const S=dep>=3?11:dep>=2?8:dep===1?6:4;
+    const brf=(t,ang)=>.045*Math.sin(ang*5+t*3.2);
+    tube(treeWood,[p0,p1,p2,p3],[rad*1.04,rad*.80,rad*.60,rad*.42],S,brf,false,dep<=1,dep<=1?.16:0);
+    if(dep<3){
+      if(isLow) lowerTips.push(p3);
+      else crownTips.push(p3,p2);
+    }
+    if(dep===0){
+      outerTips.push(p3);
+      // 3 sinuous curved multi-segment filigree twigs radiating into feathery outer crown rim!
+      const td=vnorm(vsub(p3,p2));
+      const nTw=LOW?2:3;
+      for(let tw=0;tw<nTw;tw++){
+        const ta=r()*6.283;
+        const twSpread=isLow?.68:.58;
+        const twLift=isLow?(.22+(r()-.4)*.24):(.18+(r()-.38)*.26);
+        const twDir=vnorm([td[0]*.72+Math.cos(ta)*twSpread, td[1]*.60+twLift, td[2]*.72+Math.sin(ta)*twSpread]);
+        const twLen=(isLow?.72:.70)+r()*.52;
+        const c1=[(r()-.5)*.24, .10+(r()-.5)*.12, (r()-.5)*.24];
+        const tp1=vadd(p3,vadd(vmul(twDir,twLen*.38),vmul(c1,.5)));
+        const tp2=vadd(p3,vadd(vmul(twDir,twLen*.74),c1));
+        const tp3=vadd(p3,vadd(vmul(twDir,twLen),[c1[0]*1.35, c1[1]+.08, c1[2]*1.35]));
+        tube(treeWood,[p3,tp1,tp2,tp3],[rad*.42,rad*.24,rad*.12,.011],4,null,false,true,.26);
+        if(tw===0) (isLow?lowerTips:crownTips).push(tp2);
+      }
+      return;
+    }
+    const base=r()*6.283;
     const td=vnorm(vsub(p3,p2));
-    for(let k=0;k<3;k++){
-      const an=base+k*2.09+(r()-.5)*.7;
-      let e=[td[0]*.68+Math.cos(an)*.74,td[1]*.70+(dep<3?.02:.24),td[2]*.68+Math.sin(an)*.74];
-      grow(p3,vnorm(e),len*.78,rad*.61,dep-1);
+    const nChild=dep===3?3:(dep===2?(isLow?2:3):2);
+    for(let k=0;k<nChild;k++){
+      const an=base+k*(6.283185/nChild)+(r()-.5)*.66;
+      const sp=isLow?(dep>=2?.82:.78):(dep===3?.76:dep===2?.74:.68);
+      const lift=isLow?(dep>=2?.28:.18):(dep===3?.30:dep===2?.20:.10);
+      const e=[td[0]*.64+Math.cos(an)*sp, td[1]*.64+lift+(r()-.5)*.16, td[2]*.64+Math.sin(an)*sp];
+      grow(p3,vnorm(e),len*(isLow?.74:.76),rad*.56,dep-1,isLow);
     }
   };
   const topOrigin=tPts[tPts.length-1];
   const topDir=vnorm(vsub(topOrigin,tPts[tPts.length-2]));
-  const startAng=r()*6.28;
-  for(let k=0;k<3;k++){
-    const an=startAng+k*2.09+(r()-.5)*.45;
-    grow(vsub(topOrigin,[0,.18,0]),vnorm([topDir[0]*.55+Math.cos(an)*.62,topDir[1]*.72+.35,topDir[2]*.55+Math.sin(an)*.62]),3.35+r()*.5,.48,3);
+  const startAng=r()*6.283;
+  // Layer A: 5 lower cradling airy filigree boughs curving gently UPWARD around the lower-mid crown (zero stiff spears!)
+  for(let k=0;k<5;k++){
+    const an=startAng+.32+k*1.2566+(r()-.5)*.28;
+    const dir=vnorm([Math.cos(an)*.96, .46+(k%2)*.14, Math.sin(an)*.96]);
+    grow(vsub(topOrigin,[0,.48-(k%2)*.18,0]),dir,2.65+r()*.42,.24,3,true);
   }
-  const PINK=[[.92,.22,.46],[1.0,.46,.65],[.74,.14,.38],[.99,.62,.76]]; // Rich saturated sakura pink (no white blowout!)
-  // Sculpted 3D cupped 5-petal sakura star flower (10 tris per blossom, Mali-safe budget)
-  const fl=(x,y,z,s,c)=>{
-    const yaw=r()*6.283185, pitch=(r()-.5)*2.1, roll=(r()-.5)*2.1;
+  // Layer B: 5 stately sweeping primary boughs forming the wide, full, rounded mid-upper crown
+  for(let k=0;k<5;k++){
+    const an=startAng+k*1.2566+(r()-.5)*.26;
+    const dir=vnorm([topDir[0]*.22+Math.cos(an)*.82, .68+(k%2)*.10, topDir[2]*.22+Math.sin(an)*.82]);
+    grow(vsub(topOrigin,[0,.20,0]),dir,3.45+r()*.42,.40,3,false);
+  }
+  // Layer C: 3 tall ascending central dome leaders forming the majestic rounded crown peak cleanly in frame
+  for(let k=0;k<3;k++){
+    const an=startAng+.55+k*2.0944+(r()-.5)*.30;
+    const dir=vnorm([topDir[0]*.18+Math.cos(an)*.42, .90+(k%2)*.05, topDir[2]*.18+Math.sin(an)*.42]);
+    grow(vsub(topOrigin,[0,.08,0]),dir,3.30+r()*.38,.35,3,false);
+  }
+
+  // Fine, Feathery, Upper-Weighted 3D Golden Leaf Sprays (smaller delicate leaves -> airy glowing filigree!)
+  const HEART=[TX+.22, TOP+8.4, CZ+.1];
+  const GOLD_CORE=[[1.0,.90,.46],[1.0,.84,.34]];
+  const GOLD_MID=[[1.0,.68,.14],[.96,.58,.10],[1.0,.76,.22]];
+  const GOLD_OUT=[[.78,.32,.03],[.68,.25,.02],[.88,.42,.05]];
+  const leafSpray=(x,y,z,s,cBase,cTip,wgt)=>{
+    const yaw=r()*6.283185, pitch=(r()-.5)*1.5, roll=(r()-.5)*1.5;
     const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
     const U=[cy*cr-sy*sp*sr, cp*sr, -sy*cr-cy*sp*sr];
     const V=[-cy*sr-sy*sp*cr, cp*cr, sy*sr-cy*sp*cr];
     const N=[sy*cp, sp, cy*cp];
-    const ctr=[x,y,z];
-    const cCtr=[Math.min(1,c[0]*1.08),Math.min(1,c[1]*1.12),Math.min(1,c[2]*1.12)];
-    for(let p=0;p<5;p++){
-      const a=p*1.256637, aL=a-.46, aR=a+.46;
-      const dx=Math.cos(a),dy=Math.sin(a),dLx=Math.cos(aL),dLy=Math.sin(aL),dRx=Math.cos(aR),dRy=Math.sin(aR);
-      const notch=s*.46, tipR=s*1.05, cup=s*.18;
-      const pL=[x+(U[0]*dLx+V[0]*dLy)*notch+N[0]*cup*.35,y+(U[1]*dLx+V[1]*dLy)*notch+N[1]*cup*.35,z+(U[2]*dLx+V[2]*dLy)*notch+N[2]*cup*.35];
-      const pR=[x+(U[0]*dRx+V[0]*dRy)*notch+N[0]*cup*.35,y+(U[1]*dRx+V[1]*dRy)*notch+N[1]*cup*.35,z+(U[2]*dRx+V[2]*dRy)*notch+N[2]*cup*.35];
-      const pT=[x+(U[0]*dx+V[0]*dy)*tipR+N[0]*cup,y+(U[1]*dx+V[1]*dy)*tipR+N[1]*cup,z+(U[2]*dx+V[2]*dy)*tipR+N[2]*cup];
-      pushTri(bloom,ctr,pL,pR,cCtr,c,c,.55,.4,.4);
-      pushTri(bloom,pL,pT,pR,c,c,c,.4,.55,.4);
+    for(let l=0;l<3;l++){
+      const a=l*2.0944+(r()-.5)*.38;
+      const dx=Math.cos(a), dy=Math.sin(a), sx=-dy, sy2=dx;
+      const len=s*(1.05+r()*.35), wid=s*(.38+r()*.10), lift=s*(.20+r()*.14);
+      const pBase=[x,y,z];
+      const pMidL=[x+(U[0]*(dx*len*.48+sx*wid)+V[0]*(dy*len*.48+sy2*wid))+N[0]*lift*.45,
+                   y+(U[1]*(dx*len*.48+sx*wid)+V[1]*(dy*len*.48+sy2*wid))+N[1]*lift*.45,
+                   z+(U[2]*(dx*len*.48+sx*wid)+V[2]*(dy*len*.48+sy2*wid))+N[2]*lift*.45];
+      const pMidR=[x+(U[0]*(dx*len*.48-sx*wid)+V[0]*(dy*len*.48-sy2*wid))+N[0]*lift*.45,
+                   y+(U[1]*(dx*len*.48-sx*wid)+V[1]*(dy*len*.48-sy2*wid))+N[1]*lift*.45,
+                   z+(U[2]*(dx*len*.48-sx*wid)+V[2]*(dy*len*.48-sy2*wid))+N[2]*lift*.45];
+      const pTip=[x+(U[0]*dx+V[0]*dy)*len+N[0]*lift,
+                  y+(U[1]*dx+V[1]*dy)*len+N[1]*lift,
+                  z+(U[2]*dx+V[2]*dy)*len+N[2]*lift];
+      pushTri(bloom,pBase,pMidL,pMidR,cBase,cBase,cBase,wgt*.4,wgt*.7,wgt*.7);
+      pushTri(bloom,pMidL,pTip,pMidR,cBase,cTip,cBase,wgt*.7,wgt,wgt*.7);
     }
   };
-  const NB=LOW?1900:3400, per=Math.max(1,Math.floor(NB*.84/tips.length));
-  tips.forEach((t,i)=>{for(let k=0;k<per;k++){const a=r()*6.28,h=r()*2-1,d=.22+r()*1.22,w=Math.sqrt(1-h*h)*d;
-      fl(t[0]+Math.cos(a)*w,t[1]+h*d*.65,t[2]+Math.sin(a)*w,.21+r()*.14,PINK[((i>>2)+(k%3==0))%4])}
-    if(i%4==0)for(let k=0;k<10;k++){const y=t[1]-.42-k*.26;if(y>TOP+2.5)fl(t[0]+(r()-.5)*.14,y,t[2]+(r()-.5)*.14,.16+r()*.06,PINK[k%4])}});
+  const pickGold=(x,y,z,idx)=>{
+    const hd=Math.hypot(x-HEART[0],(y-HEART[1])*0.95,z-HEART[2]);
+    if(hd<3.2) return [GOLD_CORE[idx%2], [1.0,.96,.68]];
+    if(hd<6.2) return [GOLD_MID[idx%3], GOLD_CORE[idx%2]];
+    return [GOLD_OUT[idx%3], GOLD_MID[idx%3]];
+  };
+  const NB=LOW?2400:4600, per=Math.max(1,Math.floor(NB/Math.max(1,crownTips.length)));
+  crownTips.forEach((t,i)=>{
+    // Upper crown gets fuller airy foliage; lower inner forks stay lighter so glowing branches shine through!
+    const hW=Math.max(.35,Math.min(1.25,(t[1]-(TOP+5.0))/5.5));
+    const cnt=Math.max(1,Math.round(per*hW));
+    for(let k=0;k<cnt;k++){
+      const a=r()*6.283, h=r()*2-1, d=.14+r()*1.18, w=Math.sqrt(1-h*h)*d;
+      const lx=t[0]+Math.cos(a)*w, ly=t[1]+h*d*.82, lz=t[2]+Math.sin(a)*w;
+      const [cB,cT]=pickGold(lx,ly,lz,i+k);
+      leafSpray(lx,ly,lz,.14+r()*.10,cB,cT,.55);
+    }
+  });
+  // Very light, delicate golden leaves on the airy lower filigree boughs (keeps twigs crisp & visible!)
+  lowerTips.forEach((t,i)=>{
+    if(t[1]<TOP+4.2) return;
+    const cnt=LOW?1:2;
+    for(let k=0;k<cnt;k++){
+      const a=r()*6.283, d=.12+r()*.65;
+      const lx=t[0]+Math.cos(a)*d, ly=t[1]+(r()-.3)*.45, lz=t[2]+Math.sin(a)*d;
+      const [cB,cT]=pickGold(lx,ly,lz,i+k);
+      leafSpray(lx,ly,lz,.12+r()*.07,cB,cT,.65);
+    }
+  });
   // detailed bridge
   const P=(u,v,y)=>[CX+DX*u-DZ*v,y,CZ+DZ*u+DX*v], N=Math.ceil(BL/.34), w=BL/N;
   for(let i=0;i<N;i++){const a=B0+i*w,b=a+w*.93,c=PL.map(q=>q*(.7+r()*.55)),A=deckY(a),B=deckY(b);
@@ -2148,8 +2300,8 @@ if(PK){
           const p0=[x+dx*.04*sc,y0,z+dz*.04*sc];
           const m1=[x+dx*mR+rx,mY,z+dz*mR+rz], m2=[x+dx*mR-rx,mY,z+dz*mR-rz];
           const tp=[x+dx*tR,tY,z+dz*tR];
-          pushTri(bloom,p0,m1,m2,pal[0],pal[0],pal[0],.2,.3,.3);
-          pushTri(bloom,m1,tp,m2,pal[0],pal[1],pal[0],.3,.45,.3);
+          pushTri(lotusBloom,p0,m1,m2,pal[0],pal[0],pal[0],.2,.3,.3);
+          pushTri(lotusBloom,m1,tp,m2,pal[0],pal[1],pal[0],.3,.45,.3);
         }
       };
       tier(9,0,.32,.072,.32,.048);
@@ -2157,12 +2309,12 @@ if(PK){
       tier(5,.25,.18,.046,1.12,.075);
       addEllipsoid(lamp,x,.085,z,.055*sc,.042*sc,.055*sc,L_GOLD,0);
     }}
-  // Floating fallen pink sakura petals across the dark lake surface
-  for(let i=0;i<180;i++){const a=r()*6.28,d=6.4+r()*10.5,x=CX+Math.cos(a)*d,z=CZ+Math.sin(a)*d,m=uv(x,z);
+  // Floating fallen glowing golden leaves drifting across the dark lake surface
+  for(let i=0;i<185;i++){const a=r()*6.28,d=6.3+r()*10.8,x=CX+Math.cos(a)*d,z=CZ+Math.sin(a)*d,m=uv(x,z);
     if(ter(x,z)>-.15||(Math.abs(m[1])<1.8&&m[0]>0))continue;
-    const ps=.042+r()*.045,pa=r()*6.28,dx=Math.cos(pa)*ps,dz=Math.sin(pa)*ps,rx=-dz*.7,rz=dx*.7;
-    const pc=PINK[i%4];
-    pushQuad(bloom,[x-dx,.028,z-dz],[x+rx,.032,z+rz],[x+dx,.028,z+dz],[x-rx,.032,z-rz],pc,pc,pc,pc,0,0,0,0);}
+    const ps=.048+r()*.048,pa=r()*6.28,dx=Math.cos(pa)*ps*1.35,dz=Math.sin(pa)*ps*1.35,rx=-Math.sin(pa)*ps*.50,rz=Math.cos(pa)*ps*.50;
+    const pc=GOLD_FALLEN[i%4];
+    pushQuad(bloom,[x-dx,.030,z-dz],[x+rx,.034,z+rz],[x+dx,.030,z+dz],[x-rx,.034,z-rz],pc,pc,pc,pc,0,0,0,0);}
   for(let i=0;i<34;i++){const a=r()*6.28,d=6.5+r()*.6,x=CX+Math.cos(a)*d,z=CZ+Math.sin(a)*d,m=uv(x,z);if(Math.abs(m[1])<2.2&&m[0]>0)continue;
     for(let k=0;k<7;k++){const ox=(r()-.5)*.5,oz=(r()-.5)*.5,h=.5+r()*.8;
       pushTri(leaf,[x+ox-.035,-.1,z+oz],[x+ox+.035,-.1,z+oz],[x+ox*1.8,h,z+oz*1.8],[.12,.28,.08],[.12,.28,.08],[.4,.6,.18],0,0,.6)}}
@@ -2171,29 +2323,45 @@ if(PK){
     for(let i=0;i<old.length;i+=3){const k=key(i);(M.get(k)||M.set(k,[]).get(k)).push(i)}
     for(const L of M.values())for(const i of L){let x=0,y=0,z=0;for(const j of L)if(old[i]*old[j]+old[i+1]*old[j+1]+old[i+2]*old[j+2]>.45){x+=old[j];y+=old[j+1];z+=old[j+2]}
       const n=Math.hypot(x,y,z)||1;g.nor[i]=x/n;g.nor[i+1]=y/n;g.nor[i+2]=z/n}}
-  const one=(g,kind,em,wind)=>{const b=createInstancedBatch(g,1,kind,wind||0,0,0);b.add(0,0,0,0,1,1,1,0,1,1,1,em||0);b.upload();MESH_BATCHES.push(b)};
-  one(rock,3,.06);one(sandGeo,2,.11,0);one(deck,3,.05);one(wood,3,.05);one(treeWood,0,.05);one(bloom,1,.28,.25);one(leaf,1,.08,.5);one(lamp,4,.9);
-  const pg=makeGeo(),pc=[.95,.4,.56];pushQuad(pg,[-.08,0,0],[0,.02,.05],[.08,0,0],[0,-.02,-.05],pc,pc,pc,pc,0,0,0,0);
-  pkPetal=createInstancedBatch(pg,140,1,0,0,0);
-  for(let i=0;i<140;i++){const a=r()*6.28,d=Math.sqrt(r())*7;PD.push([CX+Math.cos(a)*d,CZ+Math.sin(a)*d,r()*7,.3+r()*.4]);pkPetal.add(CX,3,CZ,a,1,1,1,0,1,1,1,.15)}
+  const one=(g,kind,em,wind,inRef)=>{const b=createInstancedBatch(g,1,kind,wind||0,0,0);b.add(0,0,0,0,1,1,1,0,1,1,1,em||0);b.upload();MESH_BATCHES.push(b);if(inRef)REF_BATCHES.push(b);return b};
+  one(rock,3,.06,0,false);one(sandGeo,2,.14,0,true);one(deck,3,.05,0,true);one(wood,3,.05,0,true);
+  one(treeWood,5,.0,.12,true);one(bloom,6,.0,.30,true);one(lotusBloom,1,.22,.15,false);one(leaf,1,.08,.5,false);one(lamp,4,.95,0,true);
+  // Sculpted 3D fluttering golden leaf (curved diamond leaf with warm amber-to-gold gradient)
+  const pg=makeGeo(),pcA=[1.0,.76,.22],pcB=[.94,.52,.10],pcC=[1.0,.90,.52];
+  pushTri(pg,[-.11,.015,0],[0,.028,.052],[0,.028,-.052],pcB,pcA,pcA,0,0,0);
+  pushTri(pg,[0,.028,.052],[.12,.018,0],[0,.028,-.052],pcA,pcC,pcA,0,0,0);
+  pkPetal=createInstancedBatch(pg,165,4,0,0,0);
+  for(let i=0;i<165;i++){
+    const a=r()*6.283,d=0.8+Math.sqrt(r())*10.2,sc=.72+r()*.65;
+    PD.push([TX+Math.cos(a)*d,CZ+Math.sin(a)*d,r()*10.5,.28+r()*.42,.6+r()*.9]);
+    const tone=.86+r()*.14;
+    pkPetal.add(TX,5,CZ,a,sc,sc,sc,r(),tone,tone*.88,tone*.56,.52);
+  }
   const lg=makeGeo();addEllipsoid(lg,0,0,0,.22,.3,.22,[1,.5,.18],0);
   pkLant=createInstancedBatch(lg,30,4,0,0,0);
   for(let i=0;i<30;i++){const a=r()*6.28,d=3+r()*15;LD.push([CX+Math.cos(a)*d,CZ+Math.sin(a)*d,r()*14])}
-  // Curated 3D wildflowers framing the warm sandy sakura tree island
+  // Curated 3D golden-ivory wildflowers framing the Sacred Golden Tree island
+  const GOLD_FLW=[[1.0,.84,.34],[1.0,.94,.66],[.98,.68,.20],[.96,.90,.74]];
   const islFlw=createInstancedBatch(buildFlowerGeo(),28,2,.6,.35,1);
   for(let i=0;i<28;i++){
     const a=r()*6.283,d=2.3+r()*2.7,fx=CX+Math.cos(a)*d,fz=CZ+Math.sin(a)*d,m=uv(fx,fz);
     if(Math.abs(m[1])<2.0&&m[0]>0)continue;
-    const u=Math.min(.68,d/6.5),fy=TOP-.06*u-.01,c=FL_PAL[i%FL_PAL.length],sc=.56+r()*.36;
-    islFlw.add(fx,fy,fz,r()*6.283,sc,sc,sc,r(),c[0],c[1],c[2],.20);
+    const u=Math.min(.68,d/6.5),fy=TOP-.06*u-.01,c=GOLD_FLW[i%GOLD_FLW.length],sc=.54+r()*.34;
+    islFlw.add(fx,fy,fz,r()*6.283,sc,sc,sc,r(),c[0],c[1],c[2],.28);
   }
   islFlw.upload();
   MESH_BATCHES.push(pkPetal,pkLant,islFlw);
 }
 function pkTick(t){
   if(!PK)return; const win=got==NW, X=pkPetal.xfmData;
-  for(let i=0;i<PD.length;i++){const p=PD[i],h=(p[2]+7000-t*p[3]*(win?2.5:1))%7;
-    X[i*4]=p[0]+Math.sin(t*.7+i)*.5;X[i*4+1]=TOP+h;X[i*4+2]=p[1]+Math.cos(t*.5+i)*.5;X[i*4+3]=t+i}
+  for(let i=0;i<PD.length;i++){
+    const p=PD[i], span=10.4, h=(p[2]+10400-t*p[3]*(win?2.4:1))%span;
+    const sw=p[4];
+    X[i*4]=p[0]+Math.sin(t*.72*sw+i*1.3)*.68+Math.cos(t*1.6+i)*.14;
+    X[i*4+1]=TOP-.08+h;
+    X[i*4+2]=p[1]+Math.cos(t*.58*sw+i*1.7)*.68+Math.sin(t*1.4+i)*.14;
+    X[i*4+3]=t*1.45*sw+i;
+  }
   pkPetal.upload();
   if(!win){pkLant.count=0;return}
   if(!pkLant.count)for(const l of LD)pkLant.add(l[0],0,l[1],0,1,1,1,0,1,1,1,.9);
@@ -2204,7 +2372,8 @@ function pkTick(t){
 
 // ---- Soft Glow Particles (Fireflies + Waystone Halos + Shooting Star) ----
 const FLY_N=LOW?110:210;
-const PART_MAX=FLY_N+8+1+2;
+const TREE_MOTE_N=LOW?24:44;
+const PART_MAX=FLY_N+8+1+4+TREE_MOTE_N;
 const partVao=gl.createVertexArray(); gl.bindVertexArray(partVao);
 const bQuad=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,bQuad);
 gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]),gl.STATIC_DRAW);
@@ -2678,16 +2847,41 @@ function updateDynamicObjects(dt,t){
       pColData[i4]=.92; pColData[i4+1]=.96; pColData[i4+2]=1.0; pColData[i4+3]=Math.sin(Math.PI*sl)*.95;
     }
   }
-  // Soft Night Garden glowing pink aura behind the blossom tree canopy (2 reused sprites!)
+  // Multi-layered Sacred Golden Tree volumetric aura + rising golden embers/motes!
   if(PK){
-    pi++;
-    let i4=pi*4;
-    pPosData[i4]=CX-1.2; pPosData[i4+1]=TOP+8.2; pPosData[i4+2]=CZ; pPosData[i4+3]=18.0;
-    pColData[i4]=1.0; pColData[i4+1]=.56; pColData[i4+2]=.76; pColData[i4+3]=.10+.02*Math.sin(t*.8);
-    pi++;
-    i4=pi*4;
-    pPosData[i4]=CX-1.2; pPosData[i4+1]=TOP+6.6; pPosData[i4+2]=CZ; pPosData[i4+3]=11.5;
-    pColData[i4]=1.0; pColData[i4+1]=.76; pColData[i4+2]=.86; pColData[i4+3]=.07+.015*Math.sin(t*1.1+1.);
+    const ng=1.0-goldVal*.58;
+    // 1) Broad warm amber atmospheric halo behind full canopy
+    pi++; let i4=pi*4;
+    pPosData[i4]=CX-1.05; pPosData[i4+1]=TOP+8.5; pPosData[i4+2]=CZ+.08; pPosData[i4+3]=22.0;
+    pColData[i4]=1.0; pColData[i4+1]=.58; pColData[i4+2]=.12; pColData[i4+3]=(.10+.018*Math.sin(t*.75))*ng;
+    // 2) Warm golden mid-canopy bloom
+    pi++; i4=pi*4;
+    pPosData[i4]=CX-1.0; pPosData[i4+1]=TOP+7.7; pPosData[i4+2]=CZ+.10; pPosData[i4+3]=12.0;
+    pColData[i4]=1.0; pColData[i4+1]=.74; pColData[i4+2]=.22; pColData[i4+3]=(.11+.020*Math.sin(t*1.15+.9))*ng;
+    // 3) Soft incandescent pale-gold inner heart at the main fork (keeps bark relief crisp!)
+    pi++; i4=pi*4;
+    pPosData[i4]=CX-1.02; pPosData[i4+1]=TOP+6.5; pPosData[i4+2]=CZ+.12; pPosData[i4+3]=5.8;
+    pColData[i4]=1.0; pColData[i4+1]=.84; pColData[i4+2]=.36; pColData[i4+3]=(.075+.016*Math.sin(t*1.6+2.1))*ng;
+    // 4) Gentle warm root-base glow
+    pi++; i4=pi*4;
+    pPosData[i4]=CX-1.2; pPosData[i4+1]=TOP+1.2; pPosData[i4+2]=CZ; pPosData[i4+3]=5.2;
+    pColData[i4]=1.0; pColData[i4+1]=.66; pColData[i4+2]=.16; pColData[i4+3]=(.055+.012*Math.sin(t*.9+.4))*ng;
+    // Rising golden light motes spiraling slowly upward around the Golden Tree
+    for(let m=0;m<TREE_MOTE_N;m++){
+      pi++; i4=pi*4;
+      const seed=m*1.618034;
+      const cycle=(t*(.18+(m%7)*.032)+seed)%1.0;
+      const rad=1.15+(m%11)*.56+cycle*1.2;
+      const ang=seed*6.283+t*(.14+(m%5)*.03)*(m%2?1:-1);
+      const fade=Math.sin(cycle*Math.PI);
+      const twk=.65+.35*Math.sin(t*3.2+m*2.7);
+      pPosData[i4]=CX-1.15+Math.cos(ang)*rad;
+      pPosData[i4+1]=TOP+.25+cycle*12.2;
+      pPosData[i4+2]=CZ+Math.sin(ang)*rad;
+      pPosData[i4+3]=(.13+(m%4)*.052)*(.65+.35*fade);
+      pColData[i4]=1.0; pColData[i4+1]=.78+(m%3)*.07; pColData[i4+2]=.24+(m%3)*.14;
+      pColData[i4+3]=.76*fade*twk*ng;
+    }
   }
   pi++;
   gl.bindBuffer(gl.ARRAY_BUFFER,bPPos); gl.bufferSubData(gl.ARRAY_BUFFER,0,pPosData.subarray(0,pi*4));
@@ -2810,6 +3004,23 @@ function drawPasses(t,jx,jy,partCount){
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
     gl.clearDepth(1.0); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     drawWorldGeom(refW,refH,[px,-ey,pz],[yaw,-pitch],0,0,t,goldVal,1.0,0.0);
+    // Reflect Sacred Golden Tree + Arched Bridge + Island into the planar water reflection FBO!
+    if(!(POFF&1)&&REF_BATCHES.length&&((px-CX)*(px-CX)+(pz-CZ)*(pz-CZ)<21025)){
+      gl.useProgram(pMesh.p);
+      gl.uniform2f(pMesh.u('R'),refW,refH); gl.uniform2f(pMesh.u('A'),yaw,-pitch); gl.uniform2f(pMesh.u('JT'),0,0);
+      gl.uniform3f(pMesh.u('P'),px,-ey,pz); gl.uniform3f(pMesh.u('uWalk'),px,ey,pz);
+      gl.uniform1f(pMesh.u('uGold'),goldVal); gl.uniform1f(pMesh.u('T'),t); gl.uniform1f(pMesh.u('TO'),tOff);
+      gl.uniform1f(pMesh.u('uTone'),0.0); gl.uniform1f(pMesh.u('uClipY'),1.0);
+      gl.uniform4fv(pMesh.u('LP'),LP_DATA);
+      for(const b of REF_BATCHES){
+        if(b.count===0) continue;
+        gl.uniform1f(pMesh.u('uMatKind'),b.matKind); gl.uniform1f(pMesh.u('uWind'),b.wind);
+        gl.uniform1f(pMesh.u('uPush'),0.0); gl.uniform1f(pMesh.u('uReact'),0.0);
+        gl.bindVertexArray(b.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES,0,b.vCount,b.count);
+      }
+      gl.bindVertexArray(null);
+    }
     drawSkyPass(refW,refH,[yaw,-pitch],0,0,t,goldVal,0.0);
   }
 
@@ -2855,6 +3066,7 @@ function drawPasses(t,jx,jy,partCount){
   gl.uniform3f(pMesh.u('P'),px,ey,pz); gl.uniform3f(pMesh.u('uWalk'),px,ey,pz);
   gl.uniform1f(pMesh.u('uGold'),goldVal);
   gl.uniform1f(pMesh.u('T'),t); gl.uniform1f(pMesh.u('TO'),tOff);
+  gl.uniform1f(pMesh.u('uTone'),1.0); gl.uniform1f(pMesh.u('uClipY'),0.0);
   gl.uniform4fv(pMesh.u('LP'),LP_DATA);
   if(!(POFF&1))for(const b of MESH_BATCHES){
     if(b.count===0) continue;
