@@ -205,7 +205,7 @@ const MONOS=[[-.52,560,.62],[-.33,900,.8],[.52,720,.8],[-1.85,340,.55],[-2.15,46
 const EXTRA_M='vec4(-145.0,135.0,-0.85,0.22),vec4(-198.0,155.0,-1.05,0.16),vec4(-100.0,-152.0,0.0,1.0)';
 const MCONST='const vec4 MC[8]=vec4[8]('+MONOS.map(([o,d,s])=>{const th=SYAW+o;return'vec4('+[SX+Math.sin(th)*d,SZ+Math.cos(th)*d,th,s].map(v=>v.toFixed(3)).join(',')+')'}).join(',')+','+EXTRA_M+');\nconst vec3 MB[8]=vec3[8](vec3(150.,145.,0.),vec3(90.,105.,0.),vec3(205.,128.,0.),vec3(145.,160.,0.),vec3(120.,140.,0.),vec3(135.,95.,0.),vec3(125.,92.,0.),vec3(96.,195.,0.));\n';
 
-const NEAR=0.15, FAR=1200.0;
+const NEAR=0.15, FAR=42000.0; // far enough that the water plane reaches the true horizon
 const AP=(FAR+NEAR)/(FAR-NEAR), BP=(-2.0*FAR*NEAR)/(FAR-NEAR);
 
 const VS=`#version 300 es
@@ -499,6 +499,7 @@ void main(){
   vec3 rd=normalize(uv.x*r+uv.y*u+1.4*f);
   vec3 col=skyAll(rd);
   // below horizon: same colour as far water, so no planet/edge shows past the water plane
+  // below horizon: same colour as far water, so no planet/edge shows past the water plane
   if(rd.y<0.){vec3 fc=skyb(normalize(vec3(rd.x,abs(rd.y)*.28+.018,rd.z)));
     fc+=mix(vec3(.48,.66,1.)*.62,vec3(1.,.66,.42)*2.1,uGold)*pow(max(dot(rd,SUNV),0.),mix(7.,8.,uGold))*mix(.04,.025,uGold);
     col=mix(col,fc,smoothstep(0.,.004,-rd.y));}
@@ -528,6 +529,7 @@ void main(){
 
 const TER_FS=COMMON+RIVG+GCONST+SHARED_ATMO+`
 uniform highp sampler2DArray DT;
+uniform float uNear;
 vec3 tri(vec3 p,vec3 n,float layer,float tile,float t,float pf){
   vec3 w=pow(abs(n),vec3(4.)); w/=w.x+w.y+w.z;
   float l=max(0.,log2(max(t*pf*1024./tile,1e-5)));
@@ -618,6 +620,12 @@ void main(){
     vec4 soft=mix(textureLod(SB,uvA,5.),textureLod(SBG,uvA,5.),uGold);
     alb=mix(alb,soft.rgb*soft.rgb,smoothstep(.25,.6,sl)*land*(1.-edgeM)*.85);
     alb*=mix(1.,pow(dot(d,vec3(.333)),1.6),land);
+    float nk=uNear*(1.-smoothstep(6.,38.,t))*smoothstep(.2,1.2,p.y);
+    if(nk>0.){
+      float gm=smoothstep(0.,.03,alb.g-max(alb.r,alb.b));
+      float rc=dot(tri(p+5.7,n,0.,5.,t,PF),vec3(.333))/.4100, gs=dot(tri(p+5.7,n,1.,3.2,t,PF),vec3(.333))/.1971;
+      alb*=mix(1.,clamp(pow(mix(rc,gs,gm),1.3),.55,1.6),nk*.85);
+    }
     float steep=smoothstep(.22,.55,sl)*land;
     float band=textureLod(NZ,vec2(p.y*.0014+textureLod(NZ,q*.0015,0.).r*.04,.37),1.).r;
     alb*=mix(1.,.82+.36*band,steep);
@@ -709,6 +717,7 @@ void main(){
 
 const MONO_FS=COMMON+GCONST+SHARED_ATMO+`
 uniform highp sampler2DArray DT;
+uniform float uNear;
 vec3 tri(vec3 p,vec3 n,float layer,float tile,float t,float pf){
   vec3 w=pow(abs(n),vec3(4.)); w/=w.x+w.y+w.z;
   float l=max(0.,log2(max(t*pf*1024./tile,1e-5)));
@@ -1066,6 +1075,7 @@ const MESH_FS=COMMON+GCONST+SHARED_ATMO+`
 uniform vec3 P;
 uniform float T,TO,uMatKind,uTone,uClipY; // 0=bark, 1=frond/leaf, 2=grass/flower, 3=stone/wood, 4=emissive/koi, 5=golden bark, 6=golden canopy
 uniform vec4 LP[8];
+uniform highp sampler2DArray PT;
 in vec3 vW,vN,vC;
 in float vEm,vReact;
 out vec4 O;
@@ -1084,11 +1094,15 @@ void main(){
   vec3 alb=vC;
 
   if(uMatKind<0.5){
-    // Detailed weathered coconut palm bark (fibrous rings + lichen/moss base, inspired by Night Garden barkTex)
-    vec3 bq=vW*vec3(7.,2.2,7.);
-    float bb=n3(bq)*.58+n3(bq*2.6)*.42;
-    float ring=sin(vW.y*14.5+bb*2.2)*.5+.5;
-    alb*=.62+.58*smoothstep(.25,.72,bb)*(.82+.32*ring);
+    // palm trunk and coconuts: photo textures, projected from three sides
+    float coco=step(vC.b,.001)*step(.05,vC.r);
+    vec3 tw=pow(abs(n),vec3(4.)); tw/=tw.x+tw.y+tw.z;
+    vec3 bp=vW/1.6, cp=vW/.55;
+    vec3 bk=texture(PT,vec3(bp.zy,0.)).rgb*tw.x+texture(PT,vec3(bp.xz,0.)).rgb*tw.y+texture(PT,vec3(bp.xy,0.)).rgb*tw.z;
+    vec3 ck=texture(PT,vec3(cp.zy,1.)).rgb*tw.x+texture(PT,vec3(cp.xz,1.)).rgb*tw.y+texture(PT,vec3(cp.xy,1.)).rgb*tw.z;
+    float shaft=smoothstep(1.1,1.4,vC.g/max(vC.r,1e-4));
+    alb=bk*bk*clamp(vC.r/.29,.65,1.15)*mix(vec3(1.),vec3(.6,1.05,.55),shaft);
+    alb=mix(alb,ck*ck*.85,coco);
     float moss=smoothstep(.58,.82,n3(vW*1.6+3.1))*smoothstep(3.2,.4,vW.y);
     alb=mix(alb,alb*vec3(.72,1.35,.82)+vec3(.01,.03,.015),moss*.6);
   } else if(uMatKind<1.5){
@@ -1279,7 +1293,18 @@ let dtN=0;
 for(let i=0;i<4;i++){const im=new Image();im.onload=()=>{gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D_ARRAY,tDT);
   gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,1024,1024,1,gl.RGBA,gl.UNSIGNED_BYTE,im);if(++dtN==4)gl.generateMipmap(gl.TEXTURE_2D_ARRAY);};im.src='./assets/rock'+i+'.jpg';}
 gl.activeTexture(dtPrev);
+const tPT=gl.createTexture(), ptPrev=gl.getParameter(gl.ACTIVE_TEXTURE);
+gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D_ARRAY,tPT);
+gl.texStorage3D(gl.TEXTURE_2D_ARRAY,11,gl.RGBA8,1024,1024,2);
+for(let i=0;i<2;i++)gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,1024,1024,1,gl.RGBA,gl.UNSIGNED_BYTE,dtBlank);
+gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+let ptN=0;
+['palmBark','palmCoco'].forEach((nm,i)=>{const im=new Image();im.onload=()=>{gl.activeTexture(gl.TEXTURE15);gl.bindTexture(gl.TEXTURE_2D_ARRAY,tPT);
+  gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,1024,1024,1,gl.RGBA,gl.UNSIGNED_BYTE,im);if(++ptN==2)gl.generateMipmap(gl.TEXTURE_2D_ARRAY);};im.src='./assets/'+nm+'.webp';});
+gl.activeTexture(ptPrev);
 const pSky=prog(SKY_FS,SKY_VS), pTer=prog(TER_FS,TER_VS), pMono=prog(MONO_FS,MONO_VS), pWat=prog(WAT_FS,WAT_VS), pMesh=prog(MESH_FS,MESH_VS), pPart=prog(PART_FS,PART_VS), pRS=prog(RS), pPS=prog(PS);
+gl.useProgram(pMesh.p); gl.uniform1i(pMesh.u("PT"),15);
 
 function tex(w,h,mip){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -1306,7 +1331,7 @@ const watVAO=gl.createVertexArray();
 gl.bindVertexArray(watVAO);
 {
   const wb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,wb);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-4000,-4000, 4000,-4000, 4000,4000, -4000,-4000, 4000,4000, -4000,4000]),gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-40000,-40000, 40000,-40000, 40000,40000, -40000,-40000, 40000,40000, -40000,40000]),gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 }
 gl.bindVertexArray(null);
@@ -1523,7 +1548,7 @@ function buildPalmGeometry(seed, leanAmt, height){
   for(let c=0;c<cocoCount;c++){
     const a=c/cocoCount*6.283185+r()*.5;
     const cr=.24+r()*.08;
-    const cc=c%2?[.22,.28,.09]:[.34,.22,.10];
+    const cc=c%2?[.9,1,0]:[1,.85,0];
     addEllipsoid(gTrunk, top.x+Math.cos(a)*cr, top.y-.28-r()*.12, top.z+Math.sin(a)*cr, .14,.17,.14, cc, .22);
   }
 
@@ -2944,7 +2969,7 @@ function frame(n){
 }
 
 function drawWorldGeom(w,h,camP,camA,jx,jy,t,gold,clipY,tone){
-  for(const pr of [pTer,pMono]){gl.useProgram(pr.p);gl.uniform1i(pr.u('DT'),14);}
+  for(const pr of [pTer,pMono]){gl.useProgram(pr.p);gl.uniform1i(pr.u('DT'),14);gl.uniform1f(pr.u('uNear'),hvFast?0:1);}
   const pf=1/(1.4*h);
   // 1) Opaque Terrain 3D Mesh
   if(terVAO&&terCnt>0){
