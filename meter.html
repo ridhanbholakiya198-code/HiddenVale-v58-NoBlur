@@ -1331,7 +1331,11 @@ const watVAO=gl.createVertexArray();
 gl.bindVertexArray(watVAO);
 {
   const wb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,wb);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-40000,-40000, 40000,-40000, 40000,40000, -40000,-40000, 40000,40000, -40000,40000]),gl.STATIC_DRAW);
+  // fine 25-unit cells where the player goes, huge cells only far away (big triangles break water UVs on phone GPUs)
+  const ax=[-40000,-12000,-4000,-1500,-800]; for(let v=-500;v<=500;v+=25)ax.push(v); ax.push(800,1500,4000,12000,40000);
+  const wv=[]; for(let i=0;i<ax.length-1;i++)for(let j=0;j<ax.length-1;j++){const x=ax[i],X=ax[i+1],z=ax[j],Z=ax[j+1]; wv.push(x,z, X,z, X,Z, x,z, X,Z, x,Z)}
+  window.__wn=wv.length/2;
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(wv),gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 }
 gl.bindVertexArray(null);
@@ -3075,7 +3079,7 @@ function drawPasses(t,jx,jy,partCount){
     gl.uniform4fv(pWat.u('WP'),WS); gl.uniform4fv(pWat.u('LP'),LP_DATA);
     gl.uniform4f(pWat.u('uBio'),px,pz,performance.now()*.001,bioAct); gl.uniform4fv(pWat.u('uBioP'),BIO_P);
     gl.bindVertexArray(watVAO);
-    gl.drawArrays(gl.TRIANGLES,0,6);
+    gl.drawArrays(gl.TRIANGLES,0,window.__wn);
     gl.bindVertexArray(null);
 
     // Sky Pass LAST with Early-Z (LEQUAL at z=1.0 -> skips all terrain/monolith/water pixels!)
