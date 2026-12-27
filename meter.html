@@ -341,8 +341,14 @@ hh=max(hh,distIsl(p,vec2(295.,155.),64.,42.));
 hh=max(hh,distIsl(p,vec2(-345.,-135.),85.,62.));
 hh=max(hh,distIsl(p,vec2(265.,-215.),75.,52.));
 float bm=exp(-pow(length((p-vec2(-135.,70.))/vec2(80.,60.)),3.));
-vec2 wq=p*.035+vec2(vn(p*.02)*3.,vn(p*.02+7.)*3.);float rdg=1.-abs(2.*fbm(wq)-1.);
-return rvC(p,mix(hh,mix(-2.1,-.22,smoothstep(.5,.8,rdg))+smoothstep(.9,.97,rdg)*.75,bm));}
+vec2 bwp=p+vec2((fbm(p*.015)-.5)*26.,(fbm(p*.015+5.3)-.5)*22.);
+float bdx=(bwp.x+138.)/72., bsz=66.-15.*exp(-bdx*bdx*1.35)+6.5*sin((bwp.x+135.)*.042), bsd=bsz-bwp.y;
+float bh=-2.35+2.35*smoothstep(-46.,2.,bsd)+1.85*smoothstep(-2.,34.,bsd)+(fbm(p*.028+vec2(1.7,3.1))-.48)*.55*smoothstep(-14.,12.,bsd);
+float bs1x=(bwp.x+148.)/36., bs1z=(bwp.y-(84.-6.*cos(bs1x*1.4)))/11.5, bs2x=(bwp.x+106.)/24., bs2z=(bwp.y-88.)/10.;
+bh+=max(1.48*exp(-(bs1x*bs1x+bs1z*bs1z)*1.25),1.15*exp(-(bs2x*bs2x+bs2z*bs2z)*1.35))*(.85+.30*(fbm(p*.04)-.5));
+float bex=-108.-16.*smoothstep(55.,115.,bwp.y), bew=8.5+10.*smoothstep(55.,110.,bwp.y);
+bh-=1.35*exp(-pow((bwp.x-bex)/bew,2.))*smoothstep(42.,62.,bwp.y)*(1.-smoothstep(105.,130.,bwp.y))*smoothstep(-1.6,.6,bh);
+return rvC(p,mix(hh,bh,bm));}
 `;
 
 // ---- bake: height, dh/dx, dh/dz, multi-scale AO -> RGBA16F ----
@@ -1402,8 +1408,15 @@ const ter=(x,y)=>{const dx=x+10,dy=y-14,dd=(dx*dx+dy*dy)*(1+.45*(V(x*.11+4,y*.11
 const rl=Math.hypot(x,y),W=isl(x,y),s=sm(74+44*W,195+210*W,rl),bs=l*(1-s)-10*s,bw=1+(sm(.8,2.2,bs)-1)*W;
 let hh=massif((l+B(x,y)*(sm(-.25,1.3,l)+(sm(-.45,.75,l)-sm(-.25,1.3,l))*sm(24,44,Math.hypot(x-26,y-84)))*bw)*(1-s)-10*s+feat(x,y),x,y);
 hh=Math.max(hh,distIsl(x,y,-315,135,72,48),distIsl(x,y,295,155,64,42),distIsl(x,y,-345,-135,85,62),distIsl(x,y,265,-215,75,52));
-const bm=Math.exp(-Math.pow(Math.hypot((x+135)/80,(y-70)/60),3)),rdg=1-Math.abs(2*F(x*.035+V(x*.02,y*.02)*3,y*.035+V(x*.02+7,y*.02+7)*3)-1);
-return rvC(x,y,hh+((-2.1+(-.22+2.1)*sm(.5,.8,rdg)+sm(.9,.97,rdg)*.75)-hh)*bm)};
+const bm=Math.exp(-Math.pow(Math.hypot((x+135)/80,(y-70)/60),3));
+const bwx=x+(F(x*.015,y*.015)-.5)*26, bwy=y+(F(x*.015+5.3,y*.015+5.3)-.5)*22;
+const bdx=(bwx+138)/72, bsz=66-15*Math.exp(-bdx*bdx*1.35)+6.5*Math.sin((bwx+135)*.042), bsd=bsz-bwy;
+let bh=-2.35+2.35*sm(-46,2,bsd)+1.85*sm(-2,34,bsd)+(F(x*.028+1.7,y*.028+3.1)-.48)*.55*sm(-14,12,bsd);
+const bs1x=(bwx+148)/36, bs1z=(bwy-(84-6*Math.cos(bs1x*1.4)))/11.5, bs2x=(bwx+106)/24, bs2z=(bwy-88)/10;
+bh+=Math.max(1.48*Math.exp(-(bs1x*bs1x+bs1z*bs1z)*1.25),1.15*Math.exp(-(bs2x*bs2x+bs2z*bs2z)*1.35))*(.85+.30*(F(x*.04,y*.04)-.5));
+const bex=-108-16*sm(55,115,bwy), bew=8.5+10*sm(55,110,bwy);
+bh-=1.35*Math.exp(-Math.pow((bwx-bex)/bew,2))*sm(42,62,bwy)*(1-sm(105,130,bwy))*sm(-1.6,.6,bh);
+return rvC(x,y,hh+(bh-hh)*bm)};
 
 // Pre-baked clouds loaded from ./assets/tC.webp
 
