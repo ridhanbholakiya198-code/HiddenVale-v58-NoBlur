@@ -609,9 +609,13 @@ void main(){
     n=normalize(n-vec3(dg.x,0.,dg.y));
   }
 
+  // ng = the real mesh slope; flatLow = flat low ground
+  vec3 ng=normalize(cross(dFdx(p),dFdy(p))); ng*=sign(ng.y+1e-5);
+  float flatLow=smoothstep(.93,.985,ng.y)*(1.-smoothstep(6.,11.,p.y))*(1.-edgeM);
   // triplanar rock / moss / summit detail on top of the baked colour
   {
-    float land=smoothstep(2.,7.,p.y), top=smoothstep(125.,185.,p.y+18.*textureLod(NZ,q*.004,0.).r);
+    float grassy=smoothstep(0.,.025,alb.g-max(alb.r,alb.b));
+    float land=max(smoothstep(2.,7.,p.y), smoothstep(.15,1.,p.y)*grassy), top=smoothstep(125.,185.,p.y+18.*textureLod(NZ,q*.004,0.).r);
     float green=smoothstep(0.,.025,alb.g-max(alb.r,alb.b))*(1.-rk*.6);
     vec3 d=det(p,n,0.,28.,0.4100,t,PF);
     if(top>0.)d=mix(d,det(p,n,2.,34.,0.4565,t,PF),top);
@@ -619,8 +623,12 @@ void main(){
     // steep faces: swap the stretched top-down colour for a blurred tint, let the triplanar texture carry detail
     vec4 soft=mix(textureLod(SB,uvA,5.),textureLod(SBG,uvA,5.),uGold);
     alb=mix(alb,soft.rgb*soft.rgb,smoothstep(.25,.6,sl)*land*(1.-edgeM)*.85);
+    float fake=flatLow*smoothstep(.04,.16,ng.y-n.y);
+    vec4 sm=mix(textureLod(SB,uvA,4.5),textureLod(SBG,uvA,4.5),uGold);
+    alb=mix(alb,sm.rgb*sm.rgb,fake);
+    n=normalize(mix(n,ng,flatLow*.8));
     alb*=mix(1.,pow(dot(d,vec3(.333)),1.6),land);
-    float nk=uNear*(1.-smoothstep(6.,38.,t))*smoothstep(.2,1.2,p.y);
+    float nk=uNear*(1.-smoothstep(14.,95.,t))*smoothstep(.2,1.2,p.y);
     if(nk>0.){
       float gm=smoothstep(0.,.03,alb.g-max(alb.r,alb.b));
       float rc=dot(tri(p+5.7,n,0.,5.,t,PF),vec3(.333))/.4100, gs=dot(tri(p+5.7,n,1.,3.2,t,PF),vec3(.333))/.1971;
@@ -641,6 +649,7 @@ void main(){
     sh=mix(sh2.r,sh2.g,clamp((SUN.y-.2955)/.0939,0.,1.));
     float st=smoothstep(.2,.5,sl);
     sh=mix(sh,1.,.65*st); ao=mix(ao,1.,.6*st);
+    sh=mix(sh,1.,.75*flatLow); ao=mix(ao,1.,.6*flatLow);
   }
 
   alb*=mix(1.,.62,wetSurf*(.45+.55*rk));
@@ -1030,7 +1039,7 @@ layout(location=5) in vec4 iTint;  // rgb = instance tint, a = emissive/kindled
 uniform vec2 R,A,JT;
 uniform vec3 P,uWalk;
 uniform float T,uWind,uPush,uReact;
-out vec3 vW,vN,vC;
+out vec3 vW,vN,vC,vRest;
 out float vEm,vReact;
 void main(){
   float cy=cos(iXfm.w), sy=sin(iXfm.w);
@@ -1059,6 +1068,8 @@ void main(){
   }
   vec3 wn=normalize(vec3(cy*aNor.x+sy*aNor.z, aNor.y, -sy*aNor.x+cy*aNor.z));
   vW=wp; vN=wn; vC=aCol.rgb*iTint.rgb; vEm=iTint.a;
+  vec3 q0=aPos*iSc.xyz;
+  vRest=vec3(cy*q0.x+sy*q0.z, q0.y, -sy*q0.x+cy*q0.z)+iXfm.xyz;
   // Exact projection matching raymarch camera
   vec3 f=vec3(cos(A.y)*sin(A.x),sin(A.y),cos(A.y)*cos(A.x));
   vec3 r=normalize(cross(vec3(0,1,0),f));
@@ -1076,7 +1087,7 @@ uniform vec3 P;
 uniform float T,TO,uMatKind,uTone,uClipY; // 0=bark, 1=frond/leaf, 2=grass/flower, 3=stone/wood, 4=emissive/koi, 5=golden bark, 6=golden canopy
 uniform vec4 LP[8];
 uniform highp sampler2DArray PT;
-in vec3 vW,vN,vC;
+in vec3 vW,vN,vC,vRest;
 in float vEm,vReact;
 out vec4 O;
 float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
@@ -1097,13 +1108,13 @@ void main(){
     // palm trunk and coconuts: photo textures, projected from three sides
     float coco=step(vC.b,.001)*step(.05,vC.r);
     vec3 tw=pow(abs(n),vec3(4.)); tw/=tw.x+tw.y+tw.z;
-    vec3 bp=vW/1.6, cp=vW/.55;
+    vec3 bp=vRest/1.6, cp=vRest/.55;
     vec3 bk=texture(PT,vec3(bp.zy,0.)).rgb*tw.x+texture(PT,vec3(bp.xz,0.)).rgb*tw.y+texture(PT,vec3(bp.xy,0.)).rgb*tw.z;
     vec3 ck=texture(PT,vec3(cp.zy,1.)).rgb*tw.x+texture(PT,vec3(cp.xz,1.)).rgb*tw.y+texture(PT,vec3(cp.xy,1.)).rgb*tw.z;
     float shaft=smoothstep(1.1,1.4,vC.g/max(vC.r,1e-4));
     alb=bk*bk*clamp(vC.r/.29,.65,1.15)*mix(vec3(1.),vec3(.6,1.05,.55),shaft);
     alb=mix(alb,ck*ck*.85,coco);
-    float moss=smoothstep(.58,.82,n3(vW*1.6+3.1))*smoothstep(3.2,.4,vW.y);
+    float moss=smoothstep(.58,.82,n3(vRest*1.6+3.1))*smoothstep(3.2,.4,vRest.y);
     alb=mix(alb,alb*vec3(.72,1.35,.82)+vec3(.01,.03,.015),moss*.6);
   } else if(uMatKind<1.5){
     // Lush palm frond detail + vein striations (grounded natural olive-emerald)
