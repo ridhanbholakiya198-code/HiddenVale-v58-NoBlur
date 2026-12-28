@@ -341,8 +341,14 @@ hh=max(hh,distIsl(p,vec2(295.,155.),64.,42.));
 hh=max(hh,distIsl(p,vec2(-345.,-135.),85.,62.));
 hh=max(hh,distIsl(p,vec2(265.,-215.),75.,52.));
 float bm=exp(-pow(length((p-vec2(-135.,70.))/vec2(80.,60.)),3.));
-vec2 wq=p*.035+vec2(vn(p*.02)*3.,vn(p*.02+7.)*3.);float rdg=1.-abs(2.*fbm(wq)-1.);
-return rvC(p,mix(hh,mix(-2.1,-.22,smoothstep(.5,.8,rdg))+smoothstep(.9,.97,rdg)*.75,bm));}
+vec2 bwp=p+vec2((fbm(p*.015)-.5)*26.,(fbm(p*.015+5.3)-.5)*22.);
+float bdx=(bwp.x+138.)/72., bsz=66.-15.*exp(-bdx*bdx*1.35)+6.5*sin((bwp.x+135.)*.042), bsd=bsz-bwp.y;
+float bh=-2.35+2.35*smoothstep(-46.,2.,bsd)+1.85*smoothstep(-2.,34.,bsd)+(fbm(p*.028+vec2(1.7,3.1))-.48)*.55*smoothstep(-14.,12.,bsd);
+float bs1x=(bwp.x+148.)/36., bs1z=(bwp.y-(84.-6.*cos(bs1x*1.4)))/11.5, bs2x=(bwp.x+106.)/24., bs2z=(bwp.y-88.)/10.;
+bh+=max(1.48*exp(-(bs1x*bs1x+bs1z*bs1z)*1.25),1.15*exp(-(bs2x*bs2x+bs2z*bs2z)*1.35))*(.85+.30*(fbm(p*.04)-.5));
+float bex=-108.-16.*smoothstep(55.,115.,bwp.y), bew=8.5+10.*smoothstep(55.,110.,bwp.y);
+bh-=1.35*exp(-pow((bwp.x-bex)/bew,2.))*smoothstep(42.,62.,bwp.y)*(1.-smoothstep(105.,130.,bwp.y))*smoothstep(-1.6,.6,bh);
+return rvC(p,mix(hh,bh,bm));}
 `;
 
 // ---- bake: height, dh/dx, dh/dz, multi-scale AO -> RGBA16F ----
@@ -660,32 +666,67 @@ void main(){
   if(wetSurf>.02){vec3 wr=reflect(rd,n);wr.y=abs(wr.y);col=mix(col,skyb(wr),clamp((.03+.72*fres)*wetSurf*.75,0.,.62));}
   col+=vec3(1.,.60,.30)*pow(clamp(1.-max(dot(n,-rd),0.),0.,1.),3.2)*smoothstep(22.,92.,p.y)*max(dot(n,SUN)+.25,0.)*.28*ao;
 
-  // River & mountain waterfalls (animated!)
+  // Volumetric Waterfall Wet-Cliff Integration + Gentle Valley River (flat cliff strip replaced by 3-Layer 3D Waterfall!)
   vec3 rv=rvM(q);
-  if(rv.x>.01){
-    float zr=q.y, fallM=1.-smoothstep(-82.,-66.,zr), dn=clamp(rv.y,0.,1.5);
-    float fl1=textureLod(NZ,vec2(q.x*.04,zr*.004+T*.12),0.).r;
-    float fl2=textureLod(NZ,vec2(q.x*.10+.2,zr*.01+T*.22),0.).r;
-    float stk=smoothstep(.30,.80,fl1*.6+fl2*.4);
-    float lw=.30+.70*clamp(SUN.y*2.2,0.,1.);
-    vec3 fcol=mix(vec3(.46,.66,.78),vec3(.97,.99,1.),stk)*(vec3(.34,.38,.44)*lw+SC*.16*lw+.05)+vec3(.02,.04,.05);
-    fcol=mix(fcol,vec3(.95,.98,1.)*(.4+lw),smoothstep(.7,1.,dn)*.6);
-    float s1=textureLod(NZ,vec2(q.x*.022,zr*.0022+T*.09),0.).r, s2=textureLod(NZ,vec2(q.x*.05+.4,zr*.004+T*.17),0.).r;
-    float strand=smoothstep(.32,.72,s1*.55+s2*.45);
-    fcol=mix(fcol*vec3(.45,.66,.78),fcol*1.05,strand);
-    col=mix(col,fcol,smoothstep(.05,1.,rv.x)*(.38+.55*strand));
+  {
+    float zr=q.y, cliffFall=1.-smoothstep(-72.,-62.,zr);
+    float tWf=clamp((zr+227.56)/161.56, 0., 1.);
+    float xRcx=-108.+7.*sin(zr*.045+.5)+3.*sin(zr*.11);
+    float wTop=(1.-tWf)*(1.-tWf);
+    float wfX=(-103.51*wTop + xRcx*(1.-wTop)) - 1.6*exp(-pow((zr+146.)/14., 2.));
+    float dCliff=abs(q.x-wfX);
+    float wCliff=2.1+2.6*pow(smoothstep(0.,1.,tWf),1.05);
+    // Darken & wet-sheen carved U-gully rock walls behind & bordering 3D arched waterfall (+ recessed spring cleft at z=-227.56)
+    float dzC=(zr+227.56)/5.5; float cleftDark=(1.-smoothstep(0., wCliff*1.6, dCliff))*exp(-dzC*dzC)*0.62;
+    float wetCliff=clamp((1.-smoothstep(.55*wCliff, 1.65*wCliff, dCliff))*smoothstep(-231.,-224.,zr)*cliffFall + cleftDark, 0., 1.);
+    if(wetCliff>.005){
+      col*=mix(1.0, 0.42, wetCliff);
+      col+=SC*sh*wetCliff*pow(nh,64.)*mix(.14,.24,uGold);
+      vec3 wRef=reflect(rd,n); wRef.y=abs(wRef.y);
+      col=mix(col, skyb(wRef)*mix(.28,.52,uGold), clamp((.03+.45*fres)*wetCliff*.42, 0., .35));
+    }
+    // Valley river downstream of plunge pool (z > -66) with seamless 10m estuary merge into lagoon/ocean
+    float rivM=rv.x*(1.-cliffFall);
+    if(rivM>.01){
+      float dn=clamp(rv.y,0.,1.5);
+      float bankNoise=(textureLod(NZ,vec2(q.x*.08,zr*.06),0.).r-.5)*.22;
+      float bankSoft=1.-smoothstep(.42, 1.02, dn + bankNoise);
+      float fl1=textureLod(NZ,vec2(q.x*.04,zr*.004+T*.12),0.).r;
+      float fl2=textureLod(NZ,vec2(q.x*.10+.2,zr*.01+T*.22),0.).r;
+      float stk=smoothstep(.34,.82,fl1*.6+fl2*.4);
+      vec3 coreC=mix(vec3(.04,.10,.18), vec3(.12,.26,.32), uGold);
+      vec3 foamC=mix(vec3(.18,.30,.44), vec3(.86,.84,.78), uGold);
+      vec3 fcol=mix(coreC, foamC, stk)*(vec3(.22,.26,.32)+SC*mix(.26,.34,uGold));
+      // Seamless 10m longitudinal estuary transition (z=-2 -> +18) matching lagoon color, sky Fresnel & subtle night bioluminescence
+      float estZ=smoothstep(-2., 16., zr);
+      float estH=1.-smoothstep(-.05, .65, max(p.y, 0.));
+      float estBlend=clamp(max(estZ*.75, estH), 0., 1.);
+      vec3 wRefE=reflect(rd, normalize(vec3(0.,1.,0.) + n*.18)); wRefE.y=abs(wRefE.y);
+      vec3 lagCol=mix(vec3(.008,.026,.056), vec3(.025,.12,.16), uGold) + skyb(wRefE)*mix(.18,.36,uGold)*(0.12+0.55*fres);
+      float swirl=smoothstep(.48,.86, textureLod(NZ,vec2(q.x*.12+sin(zr*.18+T*.5)*.12, zr*.08-T*.16),0.).r);
+      lagCol+=mix(vec3(.02,.22,.46)*(.16+.35*swirl), vec3(.65,.78,.78)*(.12+.22*swirl), uGold)*estBlend;
+      fcol=mix(fcol, lagCol, estBlend*.85);
+      // Soft swirling foam ripples across estuary merge zone (NO sharp bank cutoff!)
+      fcol+=mix(vec3(.10,.26,.42), vec3(.72,.78,.78), uGold)*swirl*estBlend*(1.-estBlend*.35)*.22;
+      float s1=textureLod(NZ,vec2(q.x*.022,zr*.0022+T*.09),0.).r, s2=textureLod(NZ,vec2(q.x*.05+.4,zr*.004+T*.17),0.).r;
+      float strand=smoothstep(.30,.74,s1*.55+s2*.45);
+      // Smooth longitudinal alpha fade as river submerges below ocean y=0
+      float subFade=1.-smoothstep(14., 26., zr);
+      col=mix(col, fcol, smoothstep(.04,.85,rivM)*bankSoft*mix(.42+.44*strand, .88, estBlend)*subFade);
+    }
   }
   {
+    // Distant secondary mountain cliff fall — moonlit/golden synced wet rock + soft mist veil
     float cx=-110.+4.*sin(q.y*.06)+2.*sin(q.y*.17), dd=abs(q.x-cx), w=2.2+2.3*smoothstep(-300.,-440.,q.y);
-    float m=(1.-smoothstep(.55*w,w,dd))*smoothstep(-290.,-304.,q.y)*(1.-smoothstep(-448.,-466.,q.y));
+    float wetD=(1.-smoothstep(.45*w, 1.75*w, dd))*smoothstep(-286.,-304.,q.y)*(1.-smoothstep(-448.,-468.,q.y));
+    if(wetD>.01) col*=mix(1.0, 0.45, wetD);
+    float m=(1.-smoothstep(.48*w,w,dd))*smoothstep(-290.,-304.,q.y)*(1.-smoothstep(-448.,-466.,q.y));
     if(m>.01){
       float a1=textureLod(NZ,vec2(q.x*.04,q.y*.004+T*.12),0.).r;
       float a2=textureLod(NZ,vec2(q.x*.10+.2,q.y*.01+T*.22),0.).r;
-      float st2=smoothstep(.30,.80,a1*.6+a2*.4), lw2=.30+.70*clamp(SUN.y*2.2,0.,1.);
-      vec3 f2=mix(vec3(.46,.66,.78),vec3(.97,.99,1.),st2)*(vec3(.34,.38,.44)*lw2+SC*.16*lw2+.05)+vec3(.02,.04,.05);
-      float s1=textureLod(NZ,vec2(q.x*.022,q.y*.0022+T*.09),0.).r, s2=textureLod(NZ,vec2(q.x*.05+.4,q.y*.004+T*.17),0.).r;
-      float strand=smoothstep(.32,.72,s1*.55+s2*.45);
-      col=mix(col,f2*mix(vec3(.45,.66,.78),vec3(1.05),strand),m*(.38+.55*strand));
+      float st2=smoothstep(.30,.80,a1*.6+a2*.4);
+      vec3 f2=mix(mix(vec3(.06,.13,.22),vec3(.16,.30,.36),uGold), mix(vec3(.22,.34,.48),vec3(.88,.84,.76),uGold), st2);
+      col=mix(col, f2*(vec3(.28,.32,.38)+SC*.32), m*(.34+.48*st2));
     }
   }
 
@@ -879,7 +920,10 @@ void main(){
   float mW=max(abs(w.x),abs(w.y));
   vec4 sv0=smp(w,tw);
   float hw=mix(sv0.x, -12.0, smoothstep(375.,420.,mW));
-  if(hw>.02&&mW<398.)discard;
+  float estX=-108.+7.*sin(w.y*.045+.5)+3.*sin(w.y*.11);
+  float estM=(1.-smoothstep(4.5, 12.0, abs(w.x-estX)))*smoothstep(2.0, 9.0, w.y)*(1.-smoothstep(26.0, 36.0, w.y));
+  float estN=textureLod(NZ, (w*.45+vec2(0., -T*.30))/64., 0.).r;
+  if(hw>(.02 + (estN-.5)*.06*estM)&&mW<398.)discard;
 
   float s=.5+.5*sin((T+TO)*.025-.8), el=.3+.1*s, ev=.045+.03*s;
   SUN=normalize(vec3(sin(SAZ)*cos(el),sin(el),cos(SAZ)*cos(el)));
@@ -936,12 +980,13 @@ void main(){
   float wGlint=tw<200.?exp(-tw*.028)*pow(textureLod(NZ,(w*28.+T*2.2)/256.,0.).r,6.):0.;
   col+=mix(vec3(.52,.74,1.0),vec3(1.,.68,.38),uGold)*(wGlint*pow(max(dot(rr,SUNV),0.),18.)*mix(1.15,1.75,uGold)*step(0.,rr.y)+pow(max(dot(rr,SUNV),0.),36.)*mix(.32,.48,uGold)*F);
 
-  // Golden Hour foam & lace
+  // Golden Hour foam & lace (suppressed at river-to-ocean estuary mouth so ZERO straight cutoff!)
   if(uGold>.001&&dep<1.4){
     float lace=textureLod(NZ,(w*4.5+vec2(T*.6,T*.4))/64.,0.).r*.65+mix(.5,textureLod(NZ,(w*14.-T*.8)/64.,0.).r,exp(-tw*.04))*.35;
     float foamBand=(1.-smoothstep(0.,.55,dep))*smoothstep(.38,.78,lace);
     float waveCrest=smoothstep(.15,.65,dep)*(1.-smoothstep(.65,1.4,dep))*smoothstep(.62,.88,sin(dep*18.-T*2.2)*.5+.5)*lace;
-    col=mix(col,vec3(.94,.98,.98),clamp(foamBand*.58+waveCrest*.22,0.,.72)*uGold);
+    float estGoldKeep=mix(1.0, smoothstep(16.0, 26.0, w.y), estM);
+    col=mix(col,vec3(.94,.98,.98),clamp(foamBand*.58+waveCrest*.22,0.,.72)*uGold*estGoldKeep);
   }
 
   // Bioluminescent Night surf (exact original electric-blue breaking waves!)
@@ -952,8 +997,10 @@ void main(){
     float wavePhase=sin(dep*11.5-T*1.85+lace*1.8)*.5+.5;
     float crest=smoothstep(.25,.75,dep)*(1.-smoothstep(1.0,2.2,dep))*pow(wavePhase,7.0)*lace;
     float swash=pow(max(sin(dep*9.0-T*1.85+1.1)*.5+.5,0.),6.0)*foamBand;
-    col=mix(col,vec3(.08,.14,.22),clamp(foamBand*.38+crest*.25,0.,.42)*(1.-uGold));
-    float bioWave=clamp(crest*2.6+swash*1.45,0.,1.8)*(.28+.95*bPatch)*exp(-tw*.010);
+    float estRimKill=mix(1.0, smoothstep(0.32, 0.95, dep)*smoothstep(14.0, 26.0, w.y), estM);
+    col=mix(col,vec3(.08,.14,.22),clamp(foamBand*.38+crest*.25,0.,.42)*(1.-uGold)*estRimKill);
+    float estBioFade=estRimKill;
+    float bioWave=clamp(crest*2.6+swash*1.45,0.,1.8)*(.28+.95*bPatch)*exp(-tw*.010)*estBioFade;
     if(bioWave>.01){
       vec3 bioBlue=mix(vec3(.01,.28,1.0),vec3(.22,.88,1.0),clamp(bioWave*.65,0.,1.));
       col+=bioBlue*bioWave*1.05*(1.-uGold);
@@ -1009,6 +1056,18 @@ void main(){
   }
   for(int i=3;i<5;i++){vec2 dv=w-WM[i].xz;col+=vec3(.7,.8,.85)*exp(-dot(dv,dv)*.012)*(.35+.65*textureLod(NZ,(w*2.5+T*.8)/64.,0.).r)*.6;}
 
+  // Seamless River-to-Ocean Estuary Gradient (z in [+4,+26] around x~-99: zero hard seam, smooth caustics & bio ramp!)
+  if(estM > 0.005){
+    float estGrad = smoothstep(10.5, 26.0, w.y + (estN - 0.5) * 3.5);
+    float estMix = (1.0 - estGrad) * estM;
+    float swirlE = smoothstep(0.42, 0.84, textureLod(NZ, vec2(w.x*.11 + sin(w.y*.17+T*.45)*.14, w.y*.075 - T*.18), 0.).r);
+    float causE = caus(w * 0.85) * (0.35 + 0.65 * estGrad);
+    vec3 rivCol = mix(vec3(.007,.024,.052), vec3(.024,.118,.156), uGold) + rf * mix(.22,.42,uGold) * (.16 + .48 * F);
+    rivCol += mix(vec3(.018,.20,.42)*(0.14 + 0.42*swirlE + 0.25*causE), vec3(.58,.78,.76)*(0.12 + 0.24*swirlE + 0.22*causE), uGold);
+    col = mix(col, rivCol, clamp(estMix * 0.90, 0.0, 0.92));
+    col += mix(vec3(.08,.24,.40), vec3(.70,.78,.76), uGold) * swirlE * estM * (1.0 - estGrad*0.65) * 0.18;
+  }
+
   // Seamless infinite-ocean distance fog matching horizon sky
   float fd=1.-exp(-tw*(mix(.0010,.0019,uGold)+mix(.0009,.0015,uGold)));
   fd=max(fd, smoothstep(640.,1100.,tw));
@@ -1032,8 +1091,8 @@ layout(location=5) in vec4 iTint;  // rgb = instance tint, a = emissive/kindled
 uniform vec2 R,A,JT;
 uniform vec3 P,uWalk;
 uniform float T,uWind,uPush,uReact;
-out vec3 vW,vN,vC,vRest;
-out float vEm,vReact;
+out vec3 vW,vN,vC,vRest,vLoc;
+out float vEm,vReact,vAo;
 void main(){
   float cy=cos(iXfm.w), sy=sin(iXfm.w);
   vec3 lp=aPos*iSc.xyz;
@@ -1060,7 +1119,7 @@ void main(){
     vReact=1.-smoothstep(2.2,8.5,length(iXfm.xz-uWalk.xz));
   }
   vec3 wn=normalize(vec3(cy*aNor.x+sy*aNor.z, aNor.y, -sy*aNor.x+cy*aNor.z));
-  vW=wp; vN=wn; vC=aCol.rgb*iTint.rgb; vEm=iTint.a;
+  vW=wp; vN=wn; vC=aCol.rgb*iTint.rgb; vEm=iTint.a; vAo=aCol.a; vLoc=aPos;
   vec3 q0=aPos*iSc.xyz;
   vRest=vec3(cy*q0.x+sy*q0.z, q0.y, -sy*q0.x+cy*q0.z)+iXfm.xyz;
   // Exact projection matching raymarch camera
@@ -1080,8 +1139,8 @@ uniform vec3 P;
 uniform float T,TO,uMatKind,uTone,uClipY; // 0=bark, 1=frond/leaf, 2=grass/flower, 3=stone/wood, 4=emissive/koi, 5=golden bark, 6=golden canopy
 uniform vec4 LP[8];
 uniform highp sampler2DArray PT;
-in vec3 vW,vN,vC,vRest;
-in float vEm,vReact;
+in vec3 vW,vN,vC,vRest,vLoc;
+in float vEm,vReact,vAo;
 out vec4 O;
 float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -1178,7 +1237,7 @@ void main(){
         + veinCol*veins*(.36+.24*hUp)*nightGain
         + rimCol*fres*(.28+.30*hUp)*nightGain
         + vec3(1.0,.82,.36)*pow(hUp,2.6)*.16*nightGain;
-  } else if(uMatKind>5.5){
+  } else if(uMatKind>5.5 && uMatKind<6.5){
     // Sacred Golden Canopy Foliage (matKind == 6) — deep burnished amber-gold outer leaves + glowing pale-gold inner heart
     float l1=n3(vW*3.6), l2=td<34.?n3(vW*11.0):.5;
     float tex=.52+.56*l1+.22*l2;
@@ -1194,6 +1253,166 @@ void main(){
     vec3 leafCol=vC*tex*shim*lit3d;
     col=col*.14 + leafCol*(.62+heartW*.72)*nightGain
         + mix(vec3(1.0,.62,.10),vec3(1.0,.94,.60),heartW)*(fres*.28+heartW*.48)*nightGain;
+  } else if(uMatKind>6.5){
+    // === OCTAGON CEDAR-SHINGLE VILLA & JETTY PBR (matKind 7=Teak/Ceiling/Pilings, 8=Cedar Shingles, 9=Plaster/Props/Bollards, 10=Emissive) ===
+    float nightF = 1.0 - uGold;
+    float aoRaw = (vAo > 0.01) ? clamp(vAo, 0.20, 1.0) : 0.90;
+    float ao = mix(0.28, 1.0, pow(aoRaw, 1.22));
+    vec3 mvV = -rd;
+    vec3 nBase = normalize(dot(vN, rd) < 0.0 ? vN : -vN);
+    vec3 nP = nBase;
+    vec3 mvH = normalize(SUN + mvV);
+    float rough = 0.56;
+    float f0 = 0.045;
+    vec3 mvAlb = vC;
+
+    if(uMatKind < 7.5){
+      // 7: Continuous Warm-Teak Deck/Floor (#6B503B-#563F2E), Exterior Honey-Teak Wall Planks (#8A6444), Vaulted Ceiling (#7D5B3E), & Pilings (#3B312A)
+      float f1 = n3(vW * vec3(22.0, 14.0, 22.0));
+      float f2 = n3(vW * vec3(52.0, 26.0, 52.0));
+      float grain = f1 * 0.58 + f2 * 0.42;
+      mvAlb = vC * (0.82 + 0.34 * grain);
+      float eps = 0.022;
+      float gx = n3((vW + vec3(eps,0.0,0.0)) * vec3(24.0, 14.0, 24.0)) - n3((vW - vec3(eps,0.0,0.0)) * vec3(24.0, 14.0, 24.0));
+      float gz = n3((vW + vec3(0.0,0.0,eps)) * vec3(24.0, 14.0, 24.0)) - n3((vW - vec3(0.0,0.0,eps)) * vec3(24.0, 14.0, 24.0));
+      nP = normalize(nBase + vec3(gx, 0.0, gz) * 0.18);
+      // Satin-matte roughness: 0.48..0.62 on deck/floor planks, 0.55..0.68 on walls/ceiling
+      rough = (abs(nBase.y) > 0.65) ? mix(0.62, 0.48, grain) : mix(0.68, 0.55, grain);
+
+      // Organic Capillary Waterline Fade on Lower Pilings (#3B312A -> glossy wet #1E241E, roughness 0.15..0.22!)
+      if(vW.y < 0.88){
+        float capN = (n3(vW * vec3(2.1, 1.5, 2.1) + 3.7) - 0.5) * 0.36 + (n3(vW * vec3(5.8, 3.9, 5.8) - 1.9) - 0.5) * 0.15;
+        float yOrg = vW.y + capN;
+        float isShaft = smoothstep(0.45, 0.15, abs(nBase.y)) * smoothstep(0.82, 0.12, vW.y) * smoothstep(-0.45, 0.05, vW.y);
+        mvAlb = mix(mvAlb, vec3(0.044, 0.031, 0.023) * (0.78 + 0.36 * grain), isShaft * 0.72);
+        float wetMask = smoothstep(0.66, -0.04, yOrg) * smoothstep(-2.4, -0.35, vW.y);
+        float wetSpec = wetMask * wetMask;
+        float algaeN = n3(vW * vec3(3.8, 7.2, 3.8) + 5.2);
+        float algae = smoothstep(0.34, -0.08, yOrg) * smoothstep(-0.78, -0.12, yOrg) * smoothstep(0.28, 0.82, algaeN);
+        mvAlb = mix(mvAlb, vec3(0.013, 0.018, 0.013), wetMask * 0.82);
+        mvAlb = mix(mvAlb, vec3(0.016, 0.028, 0.014), algae * 0.65);
+        rough = mix(rough, 0.17, wetSpec);
+        f0 = mix(0.045, 0.085, wetSpec);
+      }
+    } else if(uMatKind < 8.5){
+      // 8: Weathered Silver-Grey Cedar Wood-Shingle Roof (#6E7075, per-shingle #5A5D63-#83858A, staggered horizontal courses!)
+      float courseY = vLoc.y * 6.8; // ~14.7cm shingle course height
+      float rowId = floor(courseY);
+      float rowF = fract(courseY);
+      float angU = atan(vLoc.x, -vLoc.z) * 14.0 + mod(rowId, 2.0) * 0.5;
+      float colId = floor(angU);
+      float colF = fract(angU);
+      float shRnd = h3(vec3(rowId, colId, 3.1));
+      // Staggered horizontal wood-shingle seam darkening & course shadow lip
+      float hSeam = smoothstep(0.0, 0.14, rowF) * smoothstep(1.0, 0.90, rowF);
+      float vSeam = smoothstep(0.0, 0.06, colF) * smoothstep(1.0, 0.94, colF);
+      float woodStr = n3(vW * vec3(38.0, 12.0, 38.0));
+      mvAlb = vC * (0.78 + 0.44 * shRnd) * (0.86 + 0.24 * woodStr) * mix(0.58, 1.0, hSeam * vSeam);
+      // Procedural shingle overlap normal tilt (subtle shadow catch on each horizontal shingle butt!)
+      nP = normalize(nBase + vec3(0.0, (0.5 - rowF) * 0.26, 0.0) + vec3((shRnd - 0.5) * 0.08, 0.0, (woodStr - 0.5) * 0.08));
+      rough = mix(0.88, 0.78, shRnd); // Matte-satin cedar shingles, zero plastic gloss!
+    } else if(uMatKind < 9.5){
+      // 9: Interior Cream Lime-Plaster (#DDD3C2), Honey-Teak Framing (#6E4E33), Linen Mattress (#E2DCD1), Jute Rug (#A99274), Lantern & Bollards
+      float isBronzeBol = step(vC.r, 0.075) * step(vC.g, 0.075) * step(vC.b, 0.075);
+      float isLightSurf = step(0.55, vC.r) * step(0.48, vC.g) * (1.0 - isBronzeBol); // Cream plaster or off-white linen
+      float isJuteRug = step(0.32, vC.r) * step(vC.r, 0.52) * step(vLoc.y, 0.08);
+      if(isBronzeBol > 0.5){
+        rough = 0.34; f0 = 0.07;
+        mvAlb = vec3(0.065, 0.056, 0.048);
+      } else if(isJuteRug > 0.5){
+        // Flat natural woven jute rug (#A99274, roughness 0.95) + soft baked contact shadow under bed & bedside cube!
+        float wv = 0.5 + 0.5 * sin(vW.x * 64.0) * sin(vW.z * 64.0);
+        float jt = n3(vW * 24.0);
+        mvAlb = vC * (0.84 + 0.20 * jt + 0.08 * wv);
+        rough = 0.95;
+        vec2 dB = abs(vLoc.xz - vec2(-1.25, -0.18)) - vec2(0.83, 0.97);
+        float distBed = length(max(dB, 0.0)) + min(max(dB.x, dB.y), 0.0);
+        vec2 dS = abs(vLoc.xz - vec2(-0.13, -0.90)) - vec2(0.21, 0.21);
+        float distCube = length(max(dS, 0.0)) + min(max(dS.x, dS.y), 0.0);
+        float rugShad = mix(0.26, 1.0, smoothstep(-0.03, 0.36, distBed)) * mix(0.38, 1.0, smoothstep(-0.02, 0.24, distCube));
+        ao *= rugShad;
+        float edgeD = min(1.15 - abs(vLoc.x + 0.70), 1.00 - abs(vLoc.z + 0.10));
+        float bord = smoothstep(0.16, 0.11, edgeD) * smoothstep(0.015, 0.04, edgeD);
+        mvAlb *= mix(1.0, 0.74, bord);
+      } else if(isLightSurf > 0.5){
+        // Smooth warm cream lime-plaster (#DDD3C2) or matte off-white linen (#E2DCD1)
+        float micro = n3(vW * 38.0);
+        mvAlb = vC * (0.93 + 0.12 * micro);
+        rough = mix(0.94, 0.88, micro);
+      } else {
+        // Honey-teak framing (#6E4E33), walnut-teak bed/cube (#6B4B30), slatted lantern wood (#7A5636)
+        float wg = n3(vW * vec3(24.0, 16.0, 24.0));
+        mvAlb = vC * (0.84 + 0.30 * wg);
+        rough = mix(0.64, 0.52, wg);
+      }
+    }
+
+    if(uMatKind > 9.5){
+      // 10: Warm 2700K Amber Emissive (#FFB86B) on hanging lantern bulb + bridge bollard strips!
+      vec3 amber2700 = vec3(1.0, 0.62, 0.24);
+      float dayDim = mix(0.28, 1.65, nightF);
+      col = amber2700 * dayDim;
+    } else {
+      // 1) Exact Real Scene Sun Lighting (SUN under Jupiter/rings) + Specular
+      float ndlP = max(dot(nP, SUN), 0.0);
+      float ndvP = max(dot(nP, mvV), 0.02);
+      float ndhP = max(dot(nP, mvH), 0.0);
+      float specExp = mix(128.0, 4.0, rough * rough);
+      float specNorm = (specExp + 8.0) / 25.1327;
+      float fresP = f0 + (1.0 - f0) * pow(1.0 - ndvP, 5.0);
+      float spec = pow(ndhP, specExp) * specNorm * fresP * mix(0.52, 0.02, rough) * ndlP;
+
+      // 2) Hemisphere Sky + Lagoon/Sand Bounce Ambient Fill (no crushed pure blacks!)
+      vec3 skyHemi = mix(vec3(0.038, 0.058, 0.102), vec3(0.165, 0.142, 0.125), uGold);
+      vec3 gndBounce = mix(vec3(0.022, 0.052, 0.072), vec3(0.135, 0.112, 0.088), uGold);
+      vec3 hemiAmb = mix(gndBounce, skyHemi, nP.y * 0.5 + 0.5);
+      col = mvAlb * (SC * ndlP * 0.88 + hemiAmb) * ao + SC * spec * ao;
+
+      // Subtle top-edge sky Fresnel sheen on outdoor deck/jetty planks
+      if(uMatKind < 7.5 && nP.y > 0.35){
+        col += skyHemi * fresP * smoothstep(0.35, 0.95, nP.y) * 0.78 * ao;
+      }
+      // Grazing Fresnel reflection on glossy wet lower pilings
+      if(rough < 0.25){
+        vec3 envRef = mix(vec3(0.05, 0.15, 0.24), vec3(0.26, 0.24, 0.21), uGold);
+        col += envRef * fresP * (1.0 - rough * 3.0) * 0.55 * ao;
+      }
+
+      // 3) Warm 2700K (#FFB86B) Radial Interior Point Light (strictly masked INSIDE octagon cabin — ZERO bleed onto outer cedar roof!)
+      vec3 warmAcc = vec3(0.0);
+      float locR = length(vLoc.xz);
+      bool isExtWall = (uMatKind < 7.5) && (vLoc.y > 0.06) && (vLoc.y < 2.52) && (locR > 2.66) && (dot(nBase.xz, vLoc.xz) > 0.15);
+      bool allowLantern = !isExtWall && ((uMatKind > 8.5 && uMatKind < 9.5 && locR < 2.86 && vLoc.y > -0.05)
+                       || (uMatKind < 7.5 && locR < 2.86 && vLoc.y > -0.10 && vLoc.y < 4.90));
+      if(allowLantern){
+        const vec3 MV_L[6] = vec3[6](vec3(-161.00,4.80,38.50), vec3(-132.00,4.93,37.50), vec3(-158.50,4.57,65.50), vec3(-133.50,4.57,77.50), vec3(-153.50,4.57,94.00), vec3(-127.50,4.57,113.50));
+        float lGain = mix(0.65, 2.85, nightF);
+        for(int i=0; i<6; i++){
+          vec3 ld = MV_L[i] - vW;
+          float d2 = dot(ld, ld);
+          if(d2 < 24.0){
+            float dist = sqrt(d2 + 0.14);
+            float att = exp(-d2 * 0.055) / (0.45 + 0.14 * d2);
+            float ndlL = clamp(dot(nP, ld / dist) * 0.65 + 0.35, 0.0, 1.0);
+            warmAcc += vec3(1.0, 0.64, 0.28) * (att * ndlL * lGain);
+          }
+        }
+      }
+      // 4) Existing Jetty Bollard 2700K Warm Light Pools (100% UNTOUCHED!)
+      if(nightF > 0.02 && uMatKind < 7.5 && vW.y > 0.95 && vW.y < 1.75){
+        const vec3 MV_B[6] = vec3[6](vec3(-143.04,1.43,58.84), vec3(-146.68,1.43,70.77), vec3(-145.00,1.43,82.30), vec3(-144.62,1.43,88.83), vec3(-138.69,1.43,99.89), vec3(-133.49,1.43,103.88));
+        for(int j=0; j<6; j++){
+          vec3 bd = MV_B[j] - vW;
+          float bd2 = dot(bd, bd);
+          if(bd2 < 4.2){
+            float bAtt = exp(-bd2 * 0.95) / (0.20 + 0.52 * bd2);
+            float bNdl = clamp(dot(nP, normalize(bd + vec3(0.0, 0.18, 0.0))) * 0.65 + 0.35, 0.0, 1.0);
+            warmAcc += vec3(1.0, 0.58, 0.20) * (bAtt * bNdl * 1.95 * nightF);
+          }
+        }
+      }
+      col += mvAlb * warmAcc * (0.42 + 0.58 * ao);
+    }
   } else if(vEm>0.01){
     // Emissive cores (waystone flames, glowing flowers, koi, lanterns, falling golden leaves)
     col=mix(col, vC*(1.35+vEm*.9), clamp(vEm,0.,1.));
@@ -1402,8 +1621,15 @@ const ter=(x,y)=>{const dx=x+10,dy=y-14,dd=(dx*dx+dy*dy)*(1+.45*(V(x*.11+4,y*.11
 const rl=Math.hypot(x,y),W=isl(x,y),s=sm(74+44*W,195+210*W,rl),bs=l*(1-s)-10*s,bw=1+(sm(.8,2.2,bs)-1)*W;
 let hh=massif((l+B(x,y)*(sm(-.25,1.3,l)+(sm(-.45,.75,l)-sm(-.25,1.3,l))*sm(24,44,Math.hypot(x-26,y-84)))*bw)*(1-s)-10*s+feat(x,y),x,y);
 hh=Math.max(hh,distIsl(x,y,-315,135,72,48),distIsl(x,y,295,155,64,42),distIsl(x,y,-345,-135,85,62),distIsl(x,y,265,-215,75,52));
-const bm=Math.exp(-Math.pow(Math.hypot((x+135)/80,(y-70)/60),3)),rdg=1-Math.abs(2*F(x*.035+V(x*.02,y*.02)*3,y*.035+V(x*.02+7,y*.02+7)*3)-1);
-return rvC(x,y,hh+((-2.1+(-.22+2.1)*sm(.5,.8,rdg)+sm(.9,.97,rdg)*.75)-hh)*bm)};
+const bm=Math.exp(-Math.pow(Math.hypot((x+135)/80,(y-70)/60),3));
+const bwx=x+(F(x*.015,y*.015)-.5)*26, bwy=y+(F(x*.015+5.3,y*.015+5.3)-.5)*22;
+const bdx=(bwx+138)/72, bsz=66-15*Math.exp(-bdx*bdx*1.35)+6.5*Math.sin((bwx+135)*.042), bsd=bsz-bwy;
+let bh=-2.35+2.35*sm(-46,2,bsd)+1.85*sm(-2,34,bsd)+(F(x*.028+1.7,y*.028+3.1)-.48)*.55*sm(-14,12,bsd);
+const bs1x=(bwx+148)/36, bs1z=(bwy-(84-6*Math.cos(bs1x*1.4)))/11.5, bs2x=(bwx+106)/24, bs2z=(bwy-88)/10;
+bh+=Math.max(1.48*Math.exp(-(bs1x*bs1x+bs1z*bs1z)*1.25),1.15*Math.exp(-(bs2x*bs2x+bs2z*bs2z)*1.35))*(.85+.30*(F(x*.04,y*.04)-.5));
+const bex=-108-16*sm(55,115,bwy), bew=8.5+10*sm(55,110,bwy);
+bh-=1.35*Math.exp(-Math.pow((bwx-bex)/bew,2))*sm(42,62,bwy)*(1-sm(105,130,bwy))*sm(-1.6,.6,bh);
+return rvC(x,y,hh+(bh-hh)*bm)};
 
 // Pre-baked clouds loaded from ./assets/tC.webp
 
@@ -1978,7 +2204,7 @@ let SD=8; while(SD<45&&ter(CX+DX*SD,CZ+DZ*SD)<.3)SD+=.5;
 const B0=5, BL=SD-B0, HS=Math.max(.4,ter(CX+DX*SD,CZ+DZ*SD));
 const deckY=u=>TOP+(HS-TOP)*(u-B0)/BL+1.5*Math.sin(Math.PI*(u-B0)/BL);
 const uv=(x,z)=>[(x-CX)*DX+(z-CZ)*DZ,(z-CZ)*DX-(x-CX)*DZ];
-const gnd=(x,z)=>{let h=ter(x,z);if(!PK)return h;const [u,v]=uv(x,z);
+const gnd=(x,z)=>{let h=Math.max(ter(x,z), typeof mvGnd==='function'?mvGnd(x,z):-1e9);if(!PK)return h;const [u,v]=uv(x,z);
   if(u>=B0-.35&&u<=SD+.35&&Math.abs(v)<1.2)return Math.max(h,deckY(Math.max(B0,Math.min(SD,u))));
   const d=Math.hypot(x-CX,z-CZ);if(Math.hypot(x-CX+1.2,z-CZ)<1.38)return 30;return d<6?Math.max(h,d<5?TOP:.35):h};
 const railHit=(x,z)=>{if(!PK)return false;const [u,v]=uv(x,z),[u0,v0]=uv(px,pz);
@@ -2385,6 +2611,1197 @@ if(PK){
   islFlw.upload();
   MESH_BATCHES.push(pkPetal,pkLant,islFlw);
 }
+
+// =========================================================================
+// v97: MALDIVES OVERWATER & BEACH VILLAS + CURVING WOODEN JETTY (Pass 1)
+// =========================================================================
+
+// ============================================================================
+// v99: 3-LAYER VOLUMETRIC MOUNTAIN WATERFALL + PRE-BAKED 256x256 PACKED NOISE
+// (<= 3 draw calls: 1=3-Layer Ribbon Stack, 2=Plunge Foam/Ripples, 3=36 Mist)
+// ============================================================================
+const WF_RIB_VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNor;
+layout(location=2) in vec2 aUv;   // x=across (0..1), y=arc distance along fall (m)
+layout(location=3) in vec3 aMeta; // x=layer (0=core,1=mid,2=veil), y=ledgeFactor (0..1), z=vNorm (0..1)
+uniform vec2 R,A,JT;
+uniform vec3 P;
+uniform float T;
+out vec3 vW,vN,vMeta;
+out vec2 vUv;
+void main(){
+  vec3 wp=aPos;
+  vec3 wn=normalize(aNor);
+  float layer=aMeta.x, ledge=aMeta.y, vn=aMeta.z;
+  float edgeMask=sin(clamp(aUv.x,0.,1.)*3.14159265);
+  float topMask=smoothstep(0.0,0.06,vn);
+  // Physical vertex normal bulge: strongest on inner core near ledges & plunge base!
+  float bulgeAmp=(layer<0.5 ? 0.14 : (layer<1.5 ? 0.12 : 0.10))*(0.35 + 0.65*ledge + 0.40*smoothstep(0.65,1.0,vn));
+  float spd=mix(1.0, 1.9, layer*0.5);
+  float w1=sin(aUv.y*0.36 - T*4.8*spd + aUv.x*7.5);
+  float w2=cos(aUv.y*0.78 - T*7.6*spd - aUv.x*13.0);
+  float disp=(w1*0.58 + w2*0.32)*bulgeAmp*edgeMask*topMask;
+  wp+=wn*disp;
+  // Subtle outward billowing on outer spray veil
+  if(layer>1.5){
+    wp+=wn*(0.18*sin(aUv.y*0.24 - T*3.4 + aUv.x*5.0)*edgeMask*smoothstep(0.15,0.95,vn));
+  }
+  vW=wp; vN=wn; vUv=aUv; vMeta=aMeta;
+  vec3 f=vec3(cos(A.y)*sin(A.x),sin(A.y),cos(A.y)*cos(A.x));
+  vec3 r=normalize(cross(vec3(0,1,0),f));
+  vec3 u=cross(f,r);
+  vec3 rel=wp-P;
+  float xc=dot(rel,r), yc=dot(rel,u), zc=dot(rel,f);
+  float cx=2.8*(R.y/R.x)*xc - (2.0*JT.x/R.x)*zc;
+  float cy2=2.8*yc - (2.0*JT.y/R.y)*zc;
+  float cz=${AP.toFixed(6)}*zc + ${BP.toFixed(6)};
+  gl_Position=vec4(cx,cy2,cz,zc);
+}`;
+
+const WF_RIB_FS=COMMON+GCONST+SHARED_ATMO+`
+uniform sampler2D WF; // 256x256 packed: R=vertical streaks, G=Voronoi foam, B=turbulence warp, A=mist
+uniform vec3 P;
+uniform float T,TO,uClipY,uTone;
+in vec3 vW,vN,vMeta;
+in vec2 vUv;
+out vec4 O;
+void main(){
+  if(uClipY>0.5 && vW.y<-0.02)discard;
+  float s=.5+.5*sin((T+TO)*.025-.8), el=.3+.1*s, ev=.045+.03*s;
+  SUN=normalize(vec3(sin(SAZ)*cos(el),sin(el),cos(SAZ)*cos(el)));
+  SUNV=normalize(vec3(sin(SAZ)*cos(ev),sin(ev),cos(SAZ)*cos(ev)));
+  SC=mix(vec3(.48,.66,1.0)*.62, vec3(1.,.66,.42)*2.1, uGold);
+
+  vec3 rel=vW-P; float td=length(rel); vec3 rd=rel/max(td,1e-4);
+  vec3 n=normalize(dot(vN,rd)<0.0 ? vN : -vN);
+  float layer=vMeta.x, ledge=vMeta.y, vn=vMeta.z;
+
+  // Dual-scale non-repeating UV coordinates (irrational ratios eliminate visible tiling!)
+  float u=vUv.x, vDist=vUv.y;
+  float flowSpd = (layer<0.5) ? 1.0 : ((layer<1.5) ? 1.45 : 1.90);
+  vec2 warpUv1 = vec2(u*1.35 + layer*0.37, vDist*0.018 - T*0.24*flowSpd);
+  vec2 warpUv2 = vec2(u*2.47 - layer*0.21, vDist*0.031 - T*0.39*flowSpd);
+  float wA = texture(WF, warpUv1).b;
+  float wB = texture(WF, warpUv2).b;
+  vec2 warp = vec2(wA - 0.5, wB - 0.5) * mix(0.11, 0.24, layer*0.5);
+
+  // Sample stretched vertical streaks (R) & Voronoi cellular whitewater foam (G) at two phases
+  vec2 uv1 = vec2(u*1.85 + warp.x, vDist*0.024 - T*0.42*flowSpd + warp.y);
+  vec2 uv2 = vec2(u*3.17 - warp.x*0.8 + 0.37, vDist*0.041 - T*0.64*flowSpd - warp.y*0.6);
+  vec4 t1 = texture(WF, uv1);
+  vec4 t2 = texture(WF, uv2);
+
+  float streaks = t1.r*0.58 + t2.r*0.42;
+  float vorFoam = t1.g*0.55 + t2.g*0.45;
+  float mistN   = t1.a*0.60 + t2.a*0.40;
+
+  // Tucked-edge 3D arch feathering: side skirts curve into carved rock walls (0% air gap) + organic noise breakup!
+  float worldEdgeN = (wA - 0.5)*0.22 + (wB - 0.5)*0.15 + (t2.g - 0.5)*0.14;
+  float sideL = smoothstep(0.02, mix(0.22, 0.34, layer*0.5), u + worldEdgeN);
+  float sideR = smoothstep(0.02, mix(0.22, 0.34, layer*0.5), (1.0 - u) - worldEdgeN);
+  float edgeDist = min(u, 1.0 - u);
+  float borderWisp = mix(smoothstep(0.20, 0.74, vorFoam*0.60 + streaks*0.40), 1.0, smoothstep(0.10, 0.28, edgeDist));
+  float springHead = 1.0 - smoothstep(0.0, 0.085, vn);
+  float topF  = smoothstep(0.0, mix(0.045, 0.10, layer*0.5), vn);
+  float botF  = 1.0 - smoothstep(mix(0.95, 0.88, layer*0.5), 1.0, vn);
+  float softEdge = sideL * sideR * borderWisp * topF * botF;
+
+  float ndv = clamp(dot(n, -rd), 0.0, 1.0);
+  float fres = pow(1.0 - ndv, 2.6);
+
+  // Tightened whitewater foam thresholds + narrow turbulent spring-head emergence + stepped ledge impact foam!
+  float ledgeFoam = clamp(smoothstep(0.28, 0.92, ledge) * smoothstep(0.26, 0.80, vorFoam*0.65 + streaks*0.35) + springHead * smoothstep(0.22, 0.72, vorFoam*0.6 + streaks*0.4) * 0.75, 0.0, 1.0);
+  float foamAmt = 0.0;
+  float alpha = 0.0;
+  if(layer < 0.5){
+    // Layer 0: Inner Core — rich translucent deep teal-blue water with crisp foam streaks
+    foamAmt = clamp(smoothstep(0.64, 0.94, streaks*0.62 + vorFoam*0.38) + ledgeFoam*0.32, 0.0, 1.0);
+    alpha = softEdge * clamp(0.58 + 0.22*streaks + 0.10*ledgeFoam, 0.0, 0.80);
+  } else if(layer < 1.5){
+    // Layer 1: Mid Foam Curtain — distinct cascading whitewater tendrils (NOT solid milky sheet!)
+    float tendril = smoothstep(0.54 - ledge*0.16, 0.88, streaks*0.48 + vorFoam*0.58 + ledgeFoam*0.18);
+    foamAmt = clamp(tendril * (0.72 + 0.28*ledge) + ledgeFoam*0.20, 0.0, 1.0);
+    alpha = softEdge * tendril * clamp(0.46 + 0.24*ledge + 0.12*fres, 0.0, 0.72);
+  } else {
+    // Layer 2: Outer Spray Veil — subtle mist & Fresnel rim highlights
+    float veil = smoothstep(0.44 - ledge*0.10, 0.88, mistN*0.55 + streaks*0.45 + ledgeFoam*0.14);
+    foamAmt = clamp(0.62 + 0.34*vorFoam + ledgeFoam*0.14, 0.0, 1.0);
+    alpha = softEdge * veil * (0.12 + 0.26*fres + 0.18*ledge + 0.14*smoothstep(0.62, 1.0, vn));
+  }
+  if(alpha < 0.015) discard;
+
+  // Translucent Deep-to-Mid Teal-Blue Water (#2C6878 -> #4A8F9E at GOLDEN; Moonlit Slate-Blue at NIGHT) + Crisp Whitewater Foam
+  vec3 tealDeep = mix(vec3(0.022, 0.062, 0.118), vec3(0.025, 0.138, 0.188), uGold);
+  vec3 tealMid  = mix(vec3(0.045, 0.115, 0.185), vec3(0.068, 0.275, 0.340), uGold);
+  vec3 waterBody = mix(tealDeep, tealMid, clamp(streaks*0.65 + fres*0.35, 0.0, 1.0));
+  vec3 foamBase = mix(vec3(0.22, 0.33, 0.46), vec3(0.88, 0.89, 0.90), uGold);
+
+  float ndl = max(dot(n, SUN), 0.0);
+  // Keep water body shaded with cool sky/lagoon ambient + controlled sunlit scatter so golden SC never washes teal into cream/milk!
+  vec3 waterHemi = mix(vec3(0.06, 0.11, 0.18), vec3(0.22, 0.42, 0.48), uGold);
+  vec3 waterLight = waterBody * (waterHemi * (0.75 + 0.45*(n.y*0.5+0.5)) + mix(SC, vec3(0.65, 0.88, 0.92), uGold*0.55) * (ndl * 0.65 + 0.18));
+  vec3 foamHemi = mix(mix(vec3(0.035, 0.062, 0.105), vec3(0.18, 0.22, 0.26), uGold),
+                      mix(vec3(0.085, 0.125, 0.195), vec3(0.32, 0.30, 0.28), uGold), n.y*0.5+0.5);
+  vec3 foamLight = foamBase * (SC * (ndl * 0.58 + 0.14) + foamHemi);
+
+  // Subtle backlit Fake SSS (cool teal-cyan scatter in water body, warm golden rim on foam/spray)
+  float backSSS = pow(max(dot(rd, SUNV), 0.0), 3.0) * (0.30 + 0.65*fres + 0.25*layer*0.5);
+  vec3 sssCol = mix(
+    mix(vec3(0.12, 0.24, 0.38)*0.38, vec3(0.16, 0.56, 0.66)*0.55, uGold),
+    mix(vec3(0.16, 0.26, 0.40)*0.42, vec3(1.0, 0.72, 0.42)*0.68, uGold),
+    foamAmt
+  ) * backSSS;
+  vec3 hv = normalize(SUN - rd);
+  float spec = pow(max(dot(n, hv), 0.0), mix(56.0, 22.0, foamAmt)) * mix(0.32, 0.06, foamAmt);
+
+  vec3 col = mix(waterLight, foamLight, foamAmt) + sssCol + SC * spec * 0.40;
+  float fd=1.-exp(-td*(mix(.0010,.0020,uGold)+mix(.0009,.0017,uGold)*exp(-max(vW.y,0.)*.065))); col=mix(col,skyh(rd),clamp(fd,0.,.92));
+  if(!(col.r>=0.&&col.g>=0.&&col.b>=0.)) col=vec3(0.);
+  O = vec4(uTone>0.5 ? tonemap(col) : col, alpha);
+}`;
+
+const WF_SPLASH_VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;   // local -1..1 disc coords
+uniform vec2 R,A,JT;
+uniform vec3 P;
+out vec3 vW;
+out vec2 vUv;
+void main(){
+  vW=aPos; vUv=aUv;
+  vec3 f=vec3(cos(A.y)*sin(A.x),sin(A.y),cos(A.y)*cos(A.x));
+  vec3 r=normalize(cross(vec3(0,1,0),f));
+  vec3 u=cross(f,r);
+  vec3 rel=aPos-P;
+  float xc=dot(rel,r), yc=dot(rel,u), zc=dot(rel,f);
+  float cx=2.8*(R.y/R.x)*xc - (2.0*JT.x/R.x)*zc;
+  float cy2=2.8*yc - (2.0*JT.y/R.y)*zc;
+  float cz=${AP.toFixed(6)}*zc + ${BP.toFixed(6)};
+  gl_Position=vec4(cx,cy2,cz,zc);
+}`;
+
+const WF_SPLASH_FS=COMMON+GCONST+SHARED_ATMO+`
+uniform sampler2D WF;
+uniform vec3 P;
+uniform float T,TO,uClipY,uTone;
+in vec3 vW;
+in vec2 vUv;
+out vec4 O;
+void main(){
+  if(uClipY>0.5 && vW.y<-0.02)discard;
+  float s=.5+.5*sin((T+TO)*.025-.8), el=.3+.1*s, ev=.045+.03*s;
+  SUN=normalize(vec3(sin(SAZ)*cos(el),sin(el),cos(SAZ)*cos(el)));
+  SUNV=normalize(vec3(sin(SAZ)*cos(ev),sin(ev),cos(SAZ)*cos(ev)));
+  SC=mix(vec3(.48,.66,1.0)*.62, vec3(1.,.66,.42)*2.1, uGold);
+
+  // Mode 2: Seamless Alpha-Feathered River-to-Ocean Estuary Transition Sheet (vUv.y in [2.0, 3.0], z in [+4, +26])
+  if(vUv.y > 1.5){
+    float uE = vUv.x;
+    float tE = clamp(vUv.y - 2.0, 0.0, 1.0);
+    vec2 w = vW.xz;
+    vec3 rel = vW - P; float td = length(rel); vec3 rd = rel / max(td, 1e-4);
+    float warpA = texture(WF, vec2(w.x*0.055 + T*0.04, w.y*0.045 - T*0.14)).b;
+    float warpB = texture(WF, vec2(w.x*0.11 - T*0.03 + 0.37, w.y*0.085 - T*0.21)).b;
+    float wOff = (warpA - 0.5)*0.22 + (warpB - 0.5)*0.14;
+    // Soft bell envelope peaking over z=+12.2 ocean crossing & feathering organically to 0 at z=+4 & z=+26
+    float longF = smoothstep(0.02, 0.34, tE + wOff*0.55) * (1.0 - smoothstep(0.46, 0.98, tE - wOff*0.55));
+    float bankF = 1.0 - smoothstep(0.28, 0.96, abs(uE) + wOff*0.65);
+    float alpha = clamp(longF * bankF * 0.92, 0.0, 0.94);
+    if(alpha < 0.01) discard;
+
+    // Dual-phase flowing caustics + swirling foam dispersion + river-to-ocean color & night-bioluminescence gradient
+    vec2 fUv1 = vec2(w.x*0.095 + (warpA-0.5)*0.35, w.y*0.075 - T*0.20);
+    vec2 fUv2 = vec2(w.x*0.165 - (warpB-0.5)*0.30 + 0.41, w.y*0.125 - T*0.31);
+    float swirl = smoothstep(0.34, 0.82, texture(WF, fUv1).g*0.58 + texture(WF, fUv2).g*0.42);
+    float causE = smoothstep(0.25, 0.85, texture(WF, fUv1*1.35).r*0.55 + texture(WF, fUv2*1.2).r*0.45);
+    vec3 nE = normalize(vec3((warpA-0.5)*0.22, 1.0, (warpB-0.5)*0.22));
+    float fresE = pow(clamp(1.0 - max(dot(nE, -rd), 0.0), 0.0, 1.0), 3.5);
+    vec3 rRef = reflect(rd, nE); rRef.y = abs(rRef.y);
+
+    vec3 rivC = mix(vec3(0.010, 0.032, 0.068), vec3(0.028, 0.145, 0.185), uGold);
+    vec3 ocnC = mix(vec3(0.004, 0.022, 0.056), vec3(0.018, 0.128, 0.175), uGold);
+    vec3 baseC = mix(rivC, ocnC, smoothstep(0.15, 0.85, tE));
+    vec3 col = baseC + skyb(rRef) * mix(0.20, 0.40, uGold) * (0.14 + 0.58*fresE);
+    // Caustics & subtle night bioluminescence ramping gently toward ocean side
+    vec3 bioGrad = vec3(0.02, 0.32, 0.68) * (0.18 + 0.55*swirl + 0.35*causE) * smoothstep(0.05, 0.85, tE) * (1.0 - uGold);
+    vec3 goldCaus = vec3(0.28, 0.68, 0.66) * causE * 0.24 * uGold;
+    vec3 foamDisp = mix(vec3(0.10, 0.24, 0.40), vec3(0.84, 0.88, 0.86), uGold) * swirl * (0.20 + 0.26*(1.0 - tE*0.5));
+    col += bioGrad + goldCaus + foamDisp;
+    vec3 hvE = normalize(SUN - rd);
+    col += SC * pow(max(dot(nE, hvE), 0.0), 64.0) * mix(0.18, 0.45, uGold);
+    float fd=1.-exp(-td*(mix(.0010,.0020,uGold)+mix(.0009,.0017,uGold)*exp(-max(vW.y,0.)*.065))); col=mix(col,skyh(rd),clamp(fd,0.,.92));
+    O = vec4(uTone>0.5 ? tonemap(col) : col, alpha);
+    return;
+  }
+
+  float rad = length(vUv);
+  if(rad > 1.0) discard;
+
+  float ang = atan(vUv.y, vUv.x);
+  float warp = texture(WF, vec2(ang*0.318 + T*0.05, rad*1.2 - T*0.28)).b;
+  float boil1 = texture(WF, vec2(vUv.x*1.6 + warp*0.25, vUv.y*1.6 - T*0.35)).g;
+  float boil2 = texture(WF, vec2(vUv.x*2.9 - warp*0.22 + 0.4, vUv.y*2.9 + T*0.27)).g;
+  float boil = boil1*0.55 + boil2*0.45;
+
+  // Inner boiling whitewater foam core + expanding concentric ripples!
+  float coreRing = smoothstep(0.64, 0.14, rad + (warp - 0.5)*0.18) * smoothstep(0.22, 0.72, boil);
+  float ripWave = 0.5 + 0.5 * sin(rad * 19.0 - T * 4.4 + (warp - 0.5) * 4.2);
+  float ripples = pow(ripWave, 3.2) * smoothstep(0.18, 0.42, rad) * (1.0 - smoothstep(0.55, 1.0, rad)) * (0.45 + 0.55*boil);
+  float alpha = clamp(coreRing * 0.86 + ripples * 0.52, 0.0, 0.90) * (1.0 - smoothstep(0.75, 1.0, rad));
+  if(alpha < 0.015) discard;
+
+  vec3 rel=vW-P; float td=length(rel); vec3 rd=rel/max(td,1e-4);
+  vec3 foamCol = mix(vec3(0.22, 0.34, 0.48), vec3(0.88, 0.85, 0.80), uGold);
+  float ndl = max(SUN.y, 0.0);
+  vec3 hemi = mix(vec3(0.06, 0.10, 0.16), vec3(0.26, 0.24, 0.22), uGold);
+  float sss = pow(max(dot(rd, SUNV), 0.0), 3.0);
+  vec3 col = foamCol * (SC * (ndl * 0.65 + 0.18) + hemi) + mix(vec3(0.10, 0.20, 0.34)*0.30, vec3(1.0, 0.68, 0.36)*0.65, uGold) * sss;
+  float fd=1.-exp(-td*(mix(.0010,.0020,uGold)+mix(.0009,.0017,uGold)*exp(-max(vW.y,0.)*.065))); col=mix(col,skyh(rd),clamp(fd,0.,.92));
+  O = vec4(uTone>0.5 ? tonemap(col) : col, alpha);
+}`;
+
+const WF_MIST_VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec2 aQuad;  // -1..1
+layout(location=1) in vec4 iOrig;  // xyz = spawn base, w = phase (0..1)
+layout(location=2) in vec4 iParam; // x = speed, y = riseH, z = baseSize, w = driftX
+uniform vec2 R,A,JT;
+uniform vec3 P;
+uniform float T;
+out vec2 vUv;
+out float vAge, vSeed;
+out vec3 vW;
+void main(){
+  float age = fract(T * iParam.x + iOrig.w);
+  float sz = iParam.z * (0.65 + 1.65 * age);
+  vec3 base = iOrig.xyz + vec3(
+    sin(age * 4.2 + iOrig.w * 19.0) * 1.8 + iParam.w * age,
+    age * iParam.y,
+    cos(age * 3.7 + iOrig.w * 23.0) * 1.6 + age * 2.2
+  );
+  vec3 f=vec3(cos(A.y)*sin(A.x),sin(A.y),cos(A.y)*cos(A.x));
+  vec3 r=normalize(cross(vec3(0,1,0),f));
+  vec3 u=cross(f,r);
+  vec3 wp = base + (r*aQuad.x + u*aQuad.y)*sz;
+  vW = wp; vUv = aQuad; vAge = age; vSeed = iOrig.w;
+  vec3 rel=wp-P;
+  float xc=dot(rel,r), yc=dot(rel,u), zc=dot(rel,f);
+  float cx=2.8*(R.y/R.x)*xc - (2.0*JT.x/R.x)*zc;
+  float cy2=2.8*yc - (2.0*JT.y/R.y)*zc;
+  float cz=${AP.toFixed(6)}*zc + ${BP.toFixed(6)};
+  gl_Position=vec4(cx,cy2,cz,zc);
+}`;
+
+const WF_MIST_FS=COMMON+GCONST+SHARED_ATMO+`
+uniform sampler2D WF;
+uniform vec3 P;
+uniform float T,TO,uClipY,uTone;
+in vec2 vUv;
+in float vAge, vSeed;
+in vec3 vW;
+out vec4 O;
+void main(){
+  if(uClipY>0.5 && vW.y<-0.02)discard;
+  float r = length(vUv);
+  if(r > 1.0) discard;
+  float s=.5+.5*sin((T+TO)*.025-.8), el=.3+.1*s, ev=.045+.03*s;
+  SUN=normalize(vec3(sin(SAZ)*cos(el),sin(el),cos(SAZ)*cos(el)));
+  SUNV=normalize(vec3(sin(SAZ)*cos(ev),sin(ev),cos(SAZ)*cos(ev)));
+  SC=mix(vec3(.48,.66,1.0)*.62, vec3(1.,.66,.42)*2.1, uGold);
+
+  // Soft noise-masked billowing mist (ZERO square quad edges!)
+  vec2 nUv = vUv * 0.42 + vec2(vSeed * 3.7, -vAge * 0.45);
+  float nM = texture(WF, nUv).a * 0.65 + texture(WF, nUv * 1.9 + 0.31).g * 0.35;
+  float radMask = exp(-r * r * 3.6) * (1.0 - smoothstep(0.55, 1.0, r));
+  float lifeFade = smoothstep(0.0, 0.22, vAge) * (1.0 - smoothstep(0.42, 1.0, vAge));
+  float alpha = radMask * smoothstep(0.20, 0.78, nM) * lifeFade * mix(0.28, 0.36, uGold);
+  if(alpha < 0.008) discard;
+
+  vec3 rel=vW-P; float td=length(rel); vec3 rd=rel/max(td,1e-4);
+  float backSSS = pow(max(dot(rd, SUNV), 0.0), 2.8);
+  vec3 mistNight = vec3(0.16, 0.25, 0.38) * (0.45 + 0.55*SUN.y) + vec3(0.12, 0.22, 0.36) * backSSS * 0.35;
+  vec3 mistGold  = vec3(0.76, 0.72, 0.68) * (0.48 + 0.52*SUN.y) + vec3(1.0, 0.68, 0.36) * backSSS * 0.85;
+  vec3 col = mix(mistNight, mistGold, uGold);
+  float fd=1.-exp(-td*(mix(.0010,.0020,uGold)+mix(.0009,.0017,uGold)*exp(-max(vW.y,0.)*.065))); col=mix(col,skyh(rd),clamp(fd,0.,.92));
+  O = vec4(uTone>0.5 ? tonemap(col) : col, alpha);
+}`;
+
+const pWFRib = prog(WF_RIB_FS, WF_RIB_VS);
+const pWFSpl = prog(WF_SPLASH_FS, WF_SPLASH_VS);
+const pWFMist = prog(WF_MIST_FS, WF_MIST_VS);
+
+// 1) Pre-Bake 256x256 Seamless Tileable Packed Noise Texture ONCE at init (R=streaks, G=Voronoi foam, B=warp, A=mist)
+const tWF = (function buildWFNoiseTex(){
+  const S = 256;
+  const data = new Uint8Array(S * S * 4);
+  const hash2 = (ix, iy, px, py, sd) => {
+    const x = ((ix % px) + px) % px, y = ((iy % py) + py) % py;
+    let h = Math.sin(x * 127.1 + y * 311.7 + sd * 74.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const vNoise = (u, v, px, py, sd) => {
+    const fx = u * px, fy = v * py;
+    const ix = Math.floor(fx), iy = Math.floor(fy);
+    let tx = fx - ix, ty = fy - iy;
+    tx = tx*tx*(3 - 2*tx); ty = ty*ty*(3 - 2*ty);
+    const a = hash2(ix, iy, px, py, sd), b = hash2(ix+1, iy, px, py, sd);
+    const c = hash2(ix, iy+1, px, py, sd), d = hash2(ix+1, iy+1, px, py, sd);
+    return (a*(1-tx) + b*tx)*(1-ty) + (c*(1-tx) + d*tx)*ty;
+  };
+  // Precompute Voronoi cell jitter points for periodic grids (12x12 and 24x24)
+  const makeVor = (G, sd) => {
+    const pts = new Float32Array(G * G * 2);
+    for(let y=0; y<G; y++) for(let x=0; x<G; x++){
+      pts[(y*G+x)*2]   = hash2(x, y, G, G, sd);
+      pts[(y*G+x)*2+1] = hash2(x, y, G, G, sd + 19.3);
+    }
+    return (u, v) => {
+      const gx = u * G, gy = v * G;
+      const ix = Math.floor(gx), iy = Math.floor(gy);
+      let d1 = 9, d2 = 9;
+      for(let dy=-1; dy<=1; dy++) for(let dx=-1; dx<=1; dx++){
+        const cx = ((ix+dx)%G+G)%G, cy = ((iy+dy)%G+G)%G;
+        const px = ix + dx + pts[(cy*G+cx)*2] - gx;
+        const py = iy + dy + pts[(cy*G+cx)*2+1] - gy;
+        const dd = px*px + py*py;
+        if(dd < d1){ d2 = d1; d1 = dd; } else if(dd < d2){ d2 = dd; }
+      }
+      const f1 = Math.sqrt(d1), f2 = Math.sqrt(d2);
+      // Cellular whitewater foam web + bubbly highlights
+      return Math.min(1, Math.max(0, 1.0 - f1*1.15) * 0.55 + Math.max(0, 1.0 - (f2 - f1)*2.4) * 0.65);
+    };
+  };
+  const vor12 = makeVor(12, 3.1), vor24 = makeVor(24, 9.7);
+  for(let y=0; y<S; y++){
+    const v = y / S;
+    for(let x=0; x<S; x++){
+      const u = x / S;
+      // R: Stretched vertical flow streaks (4:1 aspect!)
+      const r = vNoise(u, v, 24, 6, 1.1)*0.52 + vNoise(u, v, 48, 12, 4.3)*0.32 + vNoise(u, v, 96, 24, 7.9)*0.16;
+      // G: Voronoi cellular whitewater foam
+      const g = vor12(u, v)*0.58 + vor24(u, v)*0.42;
+      // B: Turbulence UV-warp noise
+      const b = vNoise(u, v, 8, 8, 11.2)*0.55 + vNoise(u, v, 16, 16, 15.7)*0.30 + vNoise(u, v, 32, 32, 21.4)*0.15;
+      // A: Soft billowing mist mask
+      const a = vNoise(u, v, 6, 6, 31.5)*0.60 + vNoise(u, v, 14, 14, 37.1)*0.40;
+      const idx = (y*S + x)*4;
+      data[idx]   = Math.min(255, Math.max(0, Math.round(r * 255)));
+      data[idx+1] = Math.min(255, Math.max(0, Math.round(g * 255)));
+      data[idx+2] = Math.min(255, Math.max(0, Math.round(b * 255)));
+      data[idx+3] = Math.min(255, Math.max(0, Math.round(a * 255)));
+    }
+  }
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return tex;
+})();
+
+// 2) Build 3-Layer Curved Volumetric Ribbon Stack (1 single VAO = 1 draw call!)
+let wfRibVAO = null, wfRibCnt = 0;
+let wfSplVAO = null, wfSplCnt = 0;
+let wfMistVAO = null, wfMistCnt = 0;
+function buildVolumetricWaterfall(wfTer){
+  const sampH = wfTer || ter;
+  const wfSm=(e0,e1,x)=>{const t=Math.max(0,Math.min(1,(x-e0)/(e1-e0)));return t*t*(3-2*t);};
+  const rcxJS = (z) => -108.0 + 7.0*Math.sin(z*0.045 + 0.5) + 3.0*Math.sin(z*0.11);
+  // Exact carved U-gully centerline: Upper Spring Notch (-103.51, 213.60, -227.56) -> Plunge Base (-114.84, 2.22, -66.00)
+  const z0 = -227.56, z1 = -66.00;
+  const chuteX = (z) => {
+    const t = Math.max(0, Math.min(1, (z - z0) / (z1 - z0)));
+    const wTop = (1.0 - t) * (1.0 - t);
+    return (-103.51 * wTop + rcxJS(z) * (1.0 - wTop)) - 1.6 * Math.exp(-Math.pow((z + 146.0) / 14.0, 2.0));
+  };
+  const NZ = 200, NX = 20;
+  const ledgeZs = [-196.0, -160.0, -122.0, -86.0];
+  const spine = [];
+  for(let i=0; i<=NZ; i++){
+    const t = i / NZ;
+    const z = z0 + (z1 - z0) * t;
+    const x = chuteX(z);
+    let ledgeFan = 0.0;
+    for(const lz of ledgeZs) ledgeFan = Math.max(ledgeFan, Math.exp(-Math.pow((z - lz) / 6.5, 2.0)));
+    const w = 1.95 + 2.35 * Math.pow(wfSm(0.0, 1.0, t), 0.92) + 0.50 * ledgeFan;
+    const yTer = sampH(x, z);
+    spine.push({ x, z, yTer, yMono: yTer, w, t, arcD: 0, ledge: ledgeFan, rx: 1, rz: 0 });
+  }
+  // STRICT MONOTONIC SPINE: yMono[i] <= yMono[i-1] along entire path (0.00m uphill delta guaranteed!)
+  for(let i=1; i<=NZ; i++){
+    if(spine[i].yMono > spine[i-1].yMono) spine[i].yMono = spine[i-1].yMono;
+  }
+  for(let i=0; i<=NZ; i++){
+    const prev = spine[Math.max(0, i-1)], next = spine[Math.min(NZ, i+1)];
+    const tx = next.x - prev.x, tz = next.z - prev.z;
+    const rl = Math.hypot(tx, tz) || 1;
+    spine[i].rx = tz / rl; spine[i].rz = -tx / rl;
+    if(i > 0){
+      const dx = spine[i].x - prev.x, dy = spine[i].yMono - prev.yMono, dz = spine[i].z - prev.z;
+      spine[i].arcD = prev.arcD + Math.hypot(dx, dy, dz);
+    }
+    const drop = Math.max(0, prev.yMono - next.yMono) / (Math.hypot(tx, tz) + 0.01);
+    spine[i].ledge = Math.min(1.0, Math.max(spine[i].ledge * 0.90, wfSm(0.85, 2.15, drop) * 0.70));
+  }
+
+  // Build 3D D-Shaped / Arched Cross-Section directly on EXACT carved terrain surface:
+  // - Center spine clearance strictly +0.62m..+0.92m perpendicular/vertical above terrain.bin.z (no rock occlusion, no mid-air gap!)
+  // - Left & right D-arch edge skirts curve smoothly back and tuck -0.60m BEHIND carved gully rock walls (0% air gap!)
+  const baseX = [], baseY = [], baseZ = [];
+  for(let i=0; i<=NZ; i++){
+    const s = spine[i];
+    const rX = [], rY = [], rZ = [];
+    const topTuck = wfSm(0.0, 0.035, s.t);
+    // Spine height clearance in [0.62..0.88m] -> with 3 nested layers (+0.00/+0.10/+0.20m) stays strictly within [0.55..1.10m]!
+    const spineClr = (0.64 + 0.18 * wfSm(0.0, 1.0, s.t) + 0.08 * s.ledge) * topTuck - 0.35 * (1.0 - topTuck);
+    for(let j=0; j<=NX; j++){
+      const u = j / NX, uc = (u - 0.5) * 2.0; // -1..+1
+      const sArch = Math.max(0.0, Math.cos(uc * Math.PI * 0.5)); // 1 at spine -> 0 at tucked rock edges
+      const vx = s.x + s.rx * (uc * s.w);
+      const vz = s.z + s.rz * (uc * s.w);
+      const yLocal = sampH(vx, vz);
+      // Sample local slope to compute perpendicular outward normal so clearance stays tight on steep 65-deg drops!
+      const dhx = (sampH(vx + 0.5, vz) - sampH(vx - 0.5, vz));
+      const dhz = (sampH(vx, vz + 0.5) - sampH(vx, vz - 0.5));
+      const nLen = Math.hypot(dhx, 1.0, dhz) || 1.0;
+      const tnx = -dhx / nLen, tny = 1.0 / nLen, tnz = -dhz / nLen;
+      // Normal-direction D-arch offset: +0.64..+0.90m at center spine -> smoothly curves down to -0.60m behind rock walls at edges!
+      const archOff = -0.60 + (spineClr + 0.60) * Math.pow(sArch, 1.32);
+      rX.push(vx + tnx * archOff);
+      rY.push(yLocal + tny * archOff);
+      rZ.push(vz + tnz * archOff);
+    }
+    baseX.push(rX); baseY.push(rY); baseZ.push(rZ);
+  }
+  // Enforce strict monotonic downward Y along EVERY column (0.00m uphill spikes anywhere on the water sheet!)
+  for(let j=0; j<=NX; j++){
+    for(let i=1; i<=NZ; i++){
+      if(baseY[i][j] > baseY[i-1][j]) baseY[i][j] = baseY[i-1][j];
+    }
+  }
+  // Compute smooth 3D arch normals
+  const baseN = [];
+  for(let i=0; i<=NZ; i++){
+    const rN = [];
+    const i0 = Math.max(0, i-1), i1 = Math.min(NZ, i+1);
+    for(let j=0; j<=NX; j++){
+      const j0 = Math.max(0, j-1), j1 = Math.min(NX, j+1);
+      const dux = baseX[i][j1]-baseX[i][j0], duy = baseY[i][j1]-baseY[i][j0], duz = baseZ[i][j1]-baseZ[i][j0];
+      const dvx = baseX[i1][j]-baseX[i0][j], dvy = baseY[i1][j]-baseY[i0][j], dvz = baseZ[i1][j]-baseZ[i0][j];
+      let nx = dvy*duz - dvz*duy, ny = dvz*dux - dvx*duz, nz = dvx*duy - dvy*dux;
+      if(ny < 0 && nz < 0){ nx = -nx; ny = -ny; nz = -nz; }
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      rN.push([nx/nl, ny/nl, nz/nl]);
+    }
+    baseN.push(rN);
+  }
+
+  // Pack all 3 nested 3D arched layers into 1 VAO (Draw Call 1) — tight +0.00/+0.10/+0.20m offsets, all tucking -0.60m at edges!
+  const pos = [], nor = [], uv = [], meta = [];
+  const layerExtraOff = [0.00, 0.10, 0.20];
+  for(let L=0; L<3; L++){
+    const offL = layerExtraOff[L];
+    const gridP = [], gridN = [], gridU = [], gridM = [];
+    for(let i=0; i<=NZ; i++){
+      const s = spine[i];
+      const rowP = [], rowN = [], rowU = [], rowM = [];
+      for(let j=0; j<=NX; j++){
+        const u = j / NX, uc = (u - 0.5) * 2.0;
+        const sArch = Math.max(0.0, Math.cos(uc * Math.PI * 0.5));
+        const n = baseN[i][j];
+        const oLoc = offL * Math.pow(sArch, 0.90);
+        rowP.push([baseX[i][j] + n[0]*oLoc, baseY[i][j] + n[1]*oLoc, baseZ[i][j] + n[2]*oLoc]);
+        rowN.push(n);
+        rowU.push([u, s.arcD]);
+        rowM.push([L, s.ledge, s.t]);
+      }
+      gridP.push(rowP); gridN.push(rowN); gridU.push(rowU); gridM.push(rowM);
+    }
+    const pushV = (p, n, u2, m3) => {
+      pos.push(p[0],p[1],p[2]); nor.push(n[0],n[1],n[2]); uv.push(u2[0],u2[1]); meta.push(m3[0],m3[1],m3[2]);
+    };
+    for(let i=0; i<NZ; i++){
+      for(let j=0; j<NX; j++){
+        pushV(gridP[i][j],     gridN[i][j],     gridU[i][j],     gridM[i][j]);
+        pushV(gridP[i+1][j],   gridN[i+1][j],   gridU[i+1][j],   gridM[i+1][j]);
+        pushV(gridP[i+1][j+1], gridN[i+1][j+1], gridU[i+1][j+1], gridM[i+1][j+1]);
+        pushV(gridP[i][j],     gridN[i][j],     gridU[i][j],     gridM[i][j]);
+        pushV(gridP[i+1][j+1], gridN[i+1][j+1], gridU[i+1][j+1], gridM[i+1][j+1]);
+        pushV(gridP[i][j+1],   gridN[i][j+1],   gridU[i][j+1],   gridM[i][j+1]);
+      }
+    }
+  }
+  wfRibVAO = gl.createVertexArray(); gl.bindVertexArray(wfRibVAO);
+  const mkBuf = (arr, loc, sz) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+  };
+  mkBuf(pos, 0, 3); mkBuf(nor, 1, 3); mkBuf(uv, 2, 2); mkBuf(meta, 3, 3);
+  wfRibCnt = pos.length / 3;
+
+  // Draw Call 2: Plunge Base Boiling Foam Ring + Alpha-Feathered Estuary Transition Sheet (0 extra draw calls!)
+  const spPos = [], spUv = [];
+  const baseS = spine[NZ];
+  const splashDiscs = [
+    { x: baseS.x, z: baseS.z + 2.4, rx: 7.8, rz: 13.5, lift: 0.24 }
+  ];
+  for(const d of splashDiscs){
+    const segs = 24, rings = 4;
+    const pt = (r, a) => {
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const px = d.x + ca * d.rx * r, pz = d.z + sa * d.rz * r;
+      const py = sampH(px, pz) + d.lift * (1.0 - r * 0.45);
+      return [px, py, pz, ca * r, sa * r];
+    };
+    for(let ri=0; ri<rings; ri++){
+      const r0 = ri / rings, r1 = (ri + 1) / rings;
+      for(let k=0; k<segs; k++){
+        const a0 = k / segs * Math.PI * 2, a1 = (k + 1) / segs * Math.PI * 2;
+        const p00 = pt(r0, a0), p10 = pt(r1, a0), p11 = pt(r1, a1), p01 = pt(r0, a1);
+        spPos.push(p00[0],p00[1],p00[2], p10[0],p10[1],p10[2], p11[0],p11[1],p11[2]);
+        spUv.push(p00[3],p00[4], p10[3],p10[4], p11[3],p11[4]);
+        if(ri > 0){
+          spPos.push(p00[0],p00[1],p00[2], p11[0],p11[1],p11[2], p01[0],p01[1],p01[2]);
+          spUv.push(p00[3],p00[4], p11[3],p11[4], p01[3],p01[4]);
+        }
+      }
+    }
+  }
+  // Alpha-Feathered Estuary Transition Sheet (z in [+2, +28] around x ~ -99.0, strictly level water surface)
+  const NEZ = 44, NEX = 14, ez0 = 2.0, ez1 = 28.0;
+  const eGrid = [];
+  for(let i=0; i<=NEZ; i++){
+    const te = i / NEZ;
+    const z = ez0 + (ez1 - ez0) * te;
+    const cx = rcxJS(z);
+    const hwE = 5.0 + 1.6 * wfSm(0.30, 1.0, te);
+    const yCenter = sampH(cx, z);
+    const py = Math.max(0.035, yCenter + 0.055);
+    const row = [];
+    for(let j=0; j<=NEX; j++){
+      const ue = (j / NEX) * 2.0 - 1.0;
+      const vx = cx + ue * hwE;
+      row.push([vx, py, z, ue, 2.0 + te]);
+    }
+    eGrid.push(row);
+  }
+  for(let i=0; i<NEZ; i++){
+    for(let j=0; j<NEX; j++){
+      const a = eGrid[i][j], b = eGrid[i+1][j], c = eGrid[i+1][j+1], d = eGrid[i][j+1];
+      spPos.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2]);
+      spUv.push(a[3],a[4], b[3],b[4], c[3],c[4]);
+      spPos.push(a[0],a[1],a[2], c[0],c[1],c[2], d[0],d[1],d[2]);
+      spUv.push(a[3],a[4], c[3],c[4], d[3],d[4]);
+    }
+  }
+  wfSplVAO = gl.createVertexArray(); gl.bindVertexArray(wfSplVAO);
+  mkBuf(spPos, 0, 3); mkBuf(spUv, 1, 2);
+  wfSplCnt = spPos.length / 3;
+
+  // Draw Call 3: 40 Lightweight Instanced Soft Noise-Masked Mist & Ledge-Impact Spray Billboards (mobile 60 FPS!)
+  const qVerts = new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]);
+  const nMist = 40;
+  const orig = new Float32Array(nMist * 4), param = new Float32Array(nMist * 4);
+  const mr = rng(4099);
+  const ledgeAnchors = ledgeZs.map(lz => { const lx = chuteX(lz); return { x: lx, y: sampH(lx, lz), z: lz }; });
+  for(let i=0; i<nMist; i++){
+    const isPlunge = i < 24;
+    const anchor = isPlunge ? { x: baseS.x, y: sampH(baseS.x, baseS.z), z: baseS.z } : ledgeAnchors[(i - 24) % 4];
+    const spread = isPlunge ? 9.6 : 4.8;
+    orig[i*4]   = anchor.x + (mr() - 0.5) * spread;
+    orig[i*4+1] = anchor.y + 0.8 + mr() * 2.4;
+    orig[i*4+2] = anchor.z + 1.8 + (mr() - 0.5) * spread * 0.65;
+    orig[i*4+3] = mr();
+    param[i*4]   = 0.11 + mr() * 0.10;
+    param[i*4+1] = isPlunge ? (16 + mr()*14) : (8 + mr()*6);
+    param[i*4+2] = isPlunge ? (5.2 + mr()*3.8) : (3.2 + mr()*2.2);
+    param[i*4+3] = (mr() - 0.5) * 4.5;
+  }
+  wfMistVAO = gl.createVertexArray(); gl.bindVertexArray(wfMistVAO);
+  const qb2 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb2);
+  gl.bufferData(gl.ARRAY_BUFFER, qVerts, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const ob = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ob);
+  gl.bufferData(gl.ARRAY_BUFFER, orig, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 1);
+  const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+  gl.bufferData(gl.ARRAY_BUFFER, param, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);
+  wfMistCnt = nMist;
+  gl.bindVertexArray(null);
+}
+
+function drawVolumetricWaterfall(w, h, camP, camA, jx, jy, t, gold, clipY, tone){
+  if(!wfRibVAO) return;
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(false);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.CULL_FACE);
+  gl.colorMask(true, true, true, false);
+  gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, tWF);
+  // Draw Call 1: 3-Layer Curved Volumetric Ribbon Stack
+  gl.useProgram(pWFRib.p);
+  gl.uniform1i(pWFRib.u('WF'), 12);
+  gl.uniform2f(pWFRib.u('R'), w, h); gl.uniform2f(pWFRib.u('A'), camA[0], camA[1]); gl.uniform2f(pWFRib.u('JT'), jx, jy);
+  gl.uniform3f(pWFRib.u('P'), camP[0], camP[1], camP[2]);
+  gl.uniform1f(pWFRib.u('uGold'), gold); gl.uniform1f(pWFRib.u('T'), t); gl.uniform1f(pWFRib.u('TO'), tOff);
+  gl.uniform1f(pWFRib.u('uClipY'), clipY); gl.uniform1f(pWFRib.u('uTone'), tone);
+  gl.bindVertexArray(wfRibVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, wfRibCnt);
+  // Draw Call 2: Plunge Base Boiling Foam Ring & Expanding Ripples
+  gl.useProgram(pWFSpl.p);
+  gl.uniform1i(pWFSpl.u('WF'), 12);
+  gl.uniform2f(pWFSpl.u('R'), w, h); gl.uniform2f(pWFSpl.u('A'), camA[0], camA[1]); gl.uniform2f(pWFSpl.u('JT'), jx, jy);
+  gl.uniform3f(pWFSpl.u('P'), camP[0], camP[1], camP[2]);
+  gl.uniform1f(pWFSpl.u('uGold'), gold); gl.uniform1f(pWFSpl.u('T'), t); gl.uniform1f(pWFSpl.u('TO'), tOff);
+  gl.uniform1f(pWFSpl.u('uClipY'), clipY); gl.uniform1f(pWFSpl.u('uTone'), tone);
+  gl.bindVertexArray(wfSplVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, wfSplCnt);
+  // Draw Call 3: 36 Instanced Soft Noise-Masked Billboarding Mist Particles
+  gl.useProgram(pWFMist.p);
+  gl.uniform1i(pWFMist.u('WF'), 12);
+  gl.uniform2f(pWFMist.u('R'), w, h); gl.uniform2f(pWFMist.u('A'), camA[0], camA[1]); gl.uniform2f(pWFMist.u('JT'), jx, jy);
+  gl.uniform3f(pWFMist.u('P'), camP[0], camP[1], camP[2]);
+  gl.uniform1f(pWFMist.u('uGold'), gold); gl.uniform1f(pWFMist.u('T'), t); gl.uniform1f(pWFMist.u('TO'), tOff);
+  gl.uniform1f(pWFMist.u('uClipY'), clipY); gl.uniform1f(pWFMist.u('uTone'), tone);
+  gl.bindVertexArray(wfMistVAO);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, wfMistCnt);
+  gl.bindVertexArray(null);
+  gl.colorMask(true, true, true, true); gl.disable(gl.BLEND); gl.depthMask(true);
+}
+// === END v99 VOLUMETRIC WATERFALL ===
+
+const MV_ON = true;
+const MV_DECK_Y = 1.32; // overwater jetty & lagoon villa deck height above y=0
+const MV_SP = [[-146,44],[-144,58],[-148,74],[-142,92],[-132,108]];
+function mvSpline(t){
+  const n=MV_SP.length-1, f=Math.max(0,Math.min(n-1e-4,t*n)), i=Math.floor(f), u=f-i;
+  const p0=MV_SP[Math.max(0,i-1)], p1=MV_SP[i], p2=MV_SP[i+1], p3=MV_SP[Math.min(n,i+2)];
+  const u2=u*u, u3=u2*u;
+  const cr=(a,b,c,d)=>.5*((2*b)+(-a+c)*u+(2*a-5*b+4*c-d)*u2+(-a+3*b-3*c+d)*u3);
+  return [cr(p0[0],p1[0],p2[0],p3[0]), cr(p0[1],p1[1],p2[1],p3[1])];
+}
+function mvJettyY(t){
+  const p0=MV_SP[0], h0=Math.max(.18,ter(p0[0],p0[1])+.08);
+  const ramp=sm(0,.16,t);
+  return h0+(MV_DECK_Y-h0)*ramp;
+}
+// 6 curated Maldives villas: 2 on empty dry sand, 4 over empty lagoon
+const MV_VILLAS = [
+  // Beach villas (empty dry sand, facing +Z lagoon)
+  {x:-161, z:38.5, yaw:0.14,  y:Math.max(1.48, ter(-161,38.5)+.72), beach:true,  tBranch:null},
+  {x:-132, z:37.5, yaw:-0.16, y:Math.max(1.56, ter(-132,37.5)+.72), beach:true,  tBranch:null},
+  // Lagoon villas (over empty water, linked by short T-branches off curving jetty)
+  {x:-158.5, z:65.5, yaw:-1.42, y:MV_DECK_Y, beach:false, tBranch:0.32},
+  {x:-133.5, z:77.5, yaw: 1.38, y:MV_DECK_Y, beach:false, tBranch:0.53},
+  {x:-153.5, z:94.0, yaw:-1.48, y:MV_DECK_Y, beach:false, tBranch:0.75},
+  {x:-127.5, z:113.5,yaw: 0.42, y:MV_DECK_Y, beach:false, tBranch:0.99}
+];
+const MV_WALK_SEGS = []; // {ax,az,bx,bz,hw,ya,yb} walkable deck/jetty/branch/step segments
+function mvGnd(x,z){
+  let h=-1e9;
+  if(Math.abs(x+144)>46 || Math.abs(z-76)>56) return h;
+  // Walkable villa decks (exact inverse of vToW yaw rotation!)
+  for(const v of MV_VILLAS){
+    const dx=x-v.x, dz=z-v.z, cy=Math.cos(v.yaw), sy=Math.sin(v.yaw);
+    const lx=dx*cy-dz*sy, lz=dx*sy+dz*cy;
+    if(Math.abs(lx)<3.80 && Math.abs(lz)<3.58) h=Math.max(h, v.y);
+    // Smooth gentle continuous sloped ramp from sand (lz=5.85) -> veranda (lz=3.45) -> interior (100% walkable with FLY OFF!)
+    if(v.beach && Math.abs(lx)<1.55 && lz>=3.30 && lz<=5.95){
+      const st=Math.max(0,Math.min(1,(5.85-lz)/2.40));
+      const tBase=ter(x,z);
+      h=Math.max(h, tBase + (v.y - tBase)*st);
+    }
+  }
+  // Continuous walkable jetty & T-branch segments (generous endpoint overlap so player NEVER drops into water!)
+  for(const s of MV_WALK_SEGS){
+    const vx=s.bx-s.ax, vz=s.bz-s.az, l2=vx*vx+vz*vz||1;
+    const t=((x-s.ax)*vx+(z-s.az)*vz)/l2;
+    if(t<-0.18||t>1.18) continue;
+    const tc=Math.max(0,Math.min(1,t));
+    const px0=s.ax+vx*tc, pz0=s.az+vz*tc;
+    if((x-px0)*(x-px0)+(z-pz0)*(z-pz0) < s.hw*s.hw){
+      h=Math.max(h, s.ya+(s.yb-s.ya)*tc);
+    }
+  }
+  return h;
+}
+if(MV_ON){
+  const mr=rng(907);
+  const gJetty=makeGeo();     // matKind 3: jetty planks, beams, curbs, all seabed-anchored pilings, ladders, sand steps
+  const gVWood=makeGeo();     // matKind 3 (instanced x6): villa deck planks, beams, posts, railings, rafters, ridge beam, exterior trim
+  const gVThatch=makeGeo();   // matKind 2 (instanced x6): multi-tier stepped hipped thatch roof + frayed overhanging eaves
+  const gVInt=makeGeo();      // matKind 2 (instanced x6): interior timber paneling, lattice & glass doors, bed, pillows, side tables, woven rug, lantern cage
+  const gBol=makeGeo();       // matKind 2 (static): white angled solar bollards on jetty
+  const gGlow=makeGeo();      // matKind 4 (static): warm interior hanging lantern cores + subtle bollard light strips
+
+  // Exact Linear PBR Palette (sRGB->Linear from Octagon Cedar-Shingle Spec!)
+  const DK_WOOD=[.093,.050,.027], PLANK_A=[.147,.080,.044], PLANK_B=[.108,.059,.032]; // #6B503B to #563F2E continuous warm teak!
+  const BEAM_C=[.072,.040,.022], CURB_C=[.088,.052,.030], PILING_C=[.044,.031,.023], PILING_WET=[.013,.018,.013]; // #3B312A -> #1E241E
+  const EXT_TEAK=[.254,.128,.058], EXT_POST=[.113,.051,.021]; // #8A6444 interlocking exterior planks + #5E4028 corner posts
+  const INT_PLASTER=[.723,.651,.539], INT_TRIM=[.156,.076,.033]; // #DDD3C2 warm cream lime-plaster + #6E4E33 framing
+  const CEIL_PLANK=[.205,.105,.048], RAFTER_C=[.108,.048,.019], CROWN_C=[.125,.058,.024]; // #7D5B3E, #5C3E26, #63442B
+  const BED_FRM=[.147,.070,.030], MATTRESS=[.761,.716,.638], PILLOW=[.780,.738,.662], RUG=[.397,.287,.175]; // #6B4B30, #E2DCD1, #A99274
+  const LANT_WOOD=[.195,.093,.037], FASCIA_C=[.147,.076,.038]; // #7A5636 lantern + #6B4E37 warm brown fascia
+  const CEDAR_BASE=[.156,.162,.178], CEDAR_DK=[.102,.108,.122]; // #6E7075 weathered silver-grey cedar shingles
+  const BOL_W=[.055,.048,.042], SOLAR_C=[.025,.028,.034];
+
+  // Helper: oriented beveled box with baked Contact AO in vertex alpha (w)
+  const addOBox=(g, cx,cy,cz, rx,rz, fx,fz, wx,wy,wz, cTop, cSide, aoTop, aoBot)=>{
+    const hx=wx*.5, hy=wy*.5, hz=wz*.5, cs=cSide||cTop;
+    const at=(aoTop===undefined)?0.92:aoTop, ab=(aoBot===undefined)?Math.max(0.35,at*.78):aoBot;
+    const pt=(u,v,w)=>[cx+rx*u+fx*w, cy+v, cz+rz*u+fz*w];
+    pushQuad(g,pt(-hx,hy,hz),pt(hx,hy,hz),pt(hx,hy,-hz),pt(-hx,hy,-hz),cTop,cTop,cTop,cTop,at,at,at,at);
+    pushQuad(g,pt(-hx,-hy,-hz),pt(hx,-hy,-hz),pt(hx,-hy,hz),pt(-hx,-hy,hz),cs,cs,cs,cs,ab,ab,ab,ab);
+    pushQuad(g,pt(-hx,-hy,hz),pt(hx,-hy,hz),pt(hx,hy,hz),pt(-hx,hy,hz),cs,cs,cs,cs,ab,ab,at,at);
+    pushQuad(g,pt(hx,-hy,-hz),pt(-hx,-hy,-hz),pt(-hx,hy,-hz),pt(hx,hy,-hz),cs,cs,cs,cs,ab,ab,at,at);
+    pushQuad(g,pt(-hx,-hy,-hz),pt(-hx,-hy,hz),pt(-hx,hy,hz),pt(-hx,hy,-hz),cs,cs,cs,cs,ab,ab,at,at);
+    pushQuad(g,pt(hx,-hy,hz),pt(hx,-hy,-hz),pt(hx,hy,-hz),pt(hx,hy,hz),cs,cs,cs,cs,ab,ab,at,at);
+  };
+  // Helper: beveled individual timber plank with baked seam darkening AO in vertex alpha!
+  const addPlank=(g, cx,cy,cz, rx,rz, fx,fz, wx,wy,wz, col, aoTop)=>{
+    const hx=wx*.5, hy=wy*.5, hz=wz*.5, bev=.014;
+    const at=(aoTop===undefined)?0.96:aoTop, aSeam=at*.66, aBot=at*.44;
+    const pt=(u,v,w)=>[cx+rx*u+fx*w, cy+v, cz+rz*u+fz*w];
+    const cHi=[col[0]*1.10,col[1]*1.08,col[2]*1.05], cLo=[col[0]*.72,col[1]*.72,col[2]*.72];
+    pushQuad(g,pt(-hx+bev,hy,hz-bev),pt(hx-bev,hy,hz-bev),pt(hx-bev,hy,-hz+bev),pt(-hx+bev,hy,-hz+bev),cHi,cHi,cHi,cHi,at,at,at,at);
+    pushQuad(g,pt(-hx,hy-bev,hz),pt(hx,hy-bev,hz),pt(hx-bev,hy,hz-bev),pt(-hx+bev,hy,hz-bev),col,col,cHi,cHi,aSeam,aSeam,at,at);
+    pushQuad(g,pt(hx,hy-bev,-hz),pt(-hx,hy-bev,-hz),pt(-hx+bev,hy,-hz+bev),pt(hx-bev,hy,-hz+bev),col,col,cHi,cHi,aSeam,aSeam,at,at);
+    pushQuad(g,pt(-hx,-hy,hz),pt(hx,-hy,hz),pt(hx,hy-bev,hz),pt(-hx,hy-bev,hz),cLo,cLo,col,col,aBot,aBot,aSeam,aSeam);
+    pushQuad(g,pt(hx,-hy,-hz),pt(-hx,-hy,-hz),pt(-hx,hy-bev,-hz),pt(hx,hy-bev,-hz),cLo,cLo,col,col,aBot,aBot,aSeam,aSeam);
+    pushQuad(g,pt(-hx,-hy,-hz),pt(-hx,-hy,hz),pt(-hx,hy-bev,hz),pt(-hx,hy-bev,-hz),cLo,cLo,cLo,cLo,aBot,aBot,aSeam,aSeam);
+    pushQuad(g,pt(hx,-hy,hz),pt(hx,-hy,-hz),pt(hx,hy-bev,-hz),pt(hx,hy-bev,hz),cLo,cLo,cLo,cLo,aBot,aBot,aSeam,aSeam);
+  };
+  // Helper: seabed-anchored round piling with wet mossy waterline collar (ZERO floating!)
+  const addPiling=(g, x, z, yTop, rad)=>{
+    const yBot=Math.min(-1.2, ter(x,z)-0.95);
+    const yWet=Math.max(yBot+.15, Math.min(yTop-.15, 0.28));
+    const segs=8;
+    const yMid=Math.max(yWet+.08, yTop-.32);
+    const ring=(y,r0,r1,c0,c1,y1,ao0,ao1)=>{
+      for(let s=0;s<segs;s++){
+        const a0=s/segs*6.283185, a1=(s+1)/segs*6.283185;
+        const p0=[x+Math.cos(a0)*r0,y,z+Math.sin(a0)*r0], p1=[x+Math.cos(a1)*r0,y,z+Math.sin(a1)*r0];
+        const p2=[x+Math.cos(a1)*r1,y1,z+Math.sin(a1)*r1], p3=[x+Math.cos(a0)*r1,y1,z+Math.sin(a0)*r1];
+        pushQuad(g,p0,p1,p2,p3,c0,c0,c1,c1,ao0,ao0,ao1,ao1);
+      }
+    };
+    ring(yBot, rad*1.12, rad*1.04, PILING_WET, PILING_WET, yWet, .72, .88);
+    ring(yWet, rad*1.04, rad*1.01, PILING_WET, PILING_C,   yMid, .88, .85);
+    ring(yMid, rad*1.01, rad,      PILING_C,   PILING_C,   yTop, .85, .36); // baked deck-joint contact AO!
+  };
+
+  // ---- 1. CURVING WOODEN JETTY + SHORT T-BRANCHES ----
+  const addWalkwayRun=(pts, width, isMain)=>{
+    const hw=width*.5;
+    let distAcc=0, nextPile=0, nextBol=2.5, bolSide=1;
+    for(let i=0;i<pts.length-1;i++){
+      const A=pts[i], B=pts[i+1];
+      const dx=B[0]-A[0], dy=B[1]-A[1], dz=B[2]-A[2];
+      const len=Math.hypot(dx,dz); if(len<.05) continue;
+      const fx=dx/len, fz=dz/len, rx=fz, rz=-fx;
+      MV_WALK_SEGS.push({ax:A[0],az:A[2],bx:B[0],bz:B[2],hw:hw+.25,ya:A[1],yb:B[1]});
+
+      // Individual beveled cross-planks with visible 3.5cm gaps!
+      const pitch=0.285, nP=Math.max(1,Math.round(len/pitch));
+      for(let k=0;k<nP;k++){
+        const u=(k+.5)/nP;
+        const cx=A[0]+dx*u, cy=A[1]+dy*u, cz=A[2]+dz*u;
+        const shade=.86+.26*mr();
+        const base=(k%2===0)?PLANK_A:PLANK_B;
+        const col=[base[0]*shade, base[1]*shade, base[2]*shade];
+        addPlank(gJetty, cx, cy-.025, cz, rx,rz, fx,fz, width-.06, .052, pitch-.038, col);
+      }
+      // Dual longitudinal side stringer beams underneath planks + low beveled edge curbs on top
+      const mx=(A[0]+B[0])*.5, my=(A[1]+B[1])*.5, mz=(A[2]+B[2])*.5;
+      for(const s of [-1,1]){
+        const bx=mx+rx*s*(hw-.14), bz=mz+rz*s*(hw-.14);
+        addOBox(gJetty, bx, my-.15, bz, rx,rz, fx,fz, .16, .22, len+.06, BEAM_C, BEAM_C, .42, .56);
+        const cx=mx+rx*s*(hw-.045), cz=mz+rz*s*(hw-.045);
+        addOBox(gJetty, cx, my+.042, cz, rx,rz, fx,fz, .09, .085, len+.04, CURB_C, BEAM_C);
+      }
+      // Seabed-anchored piling pairs + cross-bearer every ~3.8m
+      let d0=0;
+      while(distAcc+d0 >= nextPile && d0 <= len){
+        const u=d0/len, px0=A[0]+dx*u, py0=A[1]+dy*u, pz0=A[2]+dz*u;
+        addOBox(gJetty, px0, py0-.24, pz0, rx,rz, fx,fz, width+.08, .16, .18, BEAM_C, BEAM_C, .38, .50);
+        for(const s of [-1,1]){
+          addPiling(gJetty, px0+rx*s*(hw-.16), pz0+rz*s*(hw-.16), py0-.14, .115);
+        }
+        nextPile += 3.85;
+      }
+      // Sleek dark bronze/charcoal solar deck bollards (strictly off beach ramp & away from T-branch openings!)
+      if(isMain){
+        while(distAcc+len >= nextBol){
+          const u=Math.max(0,Math.min(1,(nextBol-distAcc)/len));
+          const cxB=A[0]+dx*u, cyB=A[1]+dy*u, czB=A[2]+dz*u;
+          // Skip beach ramp (nextBol < 11.5m) and any T-branch junction opening (within 2.8m)
+          let blocked = (nextBol < 11.5);
+          if(!blocked){
+            for(const v of MV_VILLAS){
+              if(v.beach || v.tBranch===null) continue;
+              const jp=mvSpline(v.tBranch);
+              if(Math.hypot(cxB-jp[0], czB-jp[1]) < 2.85){ blocked=true; break; }
+            }
+          }
+          if(!blocked){
+            const bx0=cxB+rx*bolSide*(hw-.07), by0=cyB+.082, bz0=czB+rz*bolSide*(hw-.07);
+            addOBox(gBol, bx0, by0+.024, bz0, rx,rz, fx,fz, .095, .048, .22, BOL_W, BOL_W, .85, .55);
+            addOBox(gBol, bx0+rx*bolSide*.010, by0+.055, bz0, rx,rz, fx,fz, .072, .022, .18, SOLAR_C, SOLAR_C, .92, .75);
+            // Warm 2700K amber glowing light strip along inner face of bollard
+            addOBox(gGlow, bx0-rx*bolSide*.048, by0+.028, bz0-rz*bolSide*.048, rx,rz, fx,fz, .024, .036, .18, [1.,.60,.20], [1.,.60,.20], 1, 1);
+          }
+          bolSide=-bolSide; nextBol += 6.2;
+        }
+      }
+      distAcc += len;
+    }
+  };
+
+  // Sample main curving jetty (28 smooth segments)
+  const mainPts=[];
+  for(let i=0;i<=44;i++){
+    const t=i/44, p=mvSpline(t);
+    mainPts.push([p[0], mvJettyY(t), p[1]]);
+  }
+  addWalkwayRun(mainPts, 2.35, true);
+
+  // Short T-branches & welded final-villa bridge (ZERO water gaps, full overlap, continuous mvGnd collision!)
+  for(const v of MV_VILLAS){
+    if(v.beach || v.tBranch===null) continue;
+    const jp=mvSpline(v.tBranch), jy=mvJettyY(v.tBranch);
+    const ex=v.x - Math.sin(v.yaw)*3.15, ez=v.z - Math.cos(v.yaw)*3.15;
+    const vx=ex-jp[0], vz=ez-jp[1], vl=Math.hypot(vx,vz)||1;
+    // Final end-of-jetty villa (tBranch > 0.95): weld straight from 0.35m INSIDE main jetty tip right into villa deck!
+    // Side T-branches: start flush at main jetty outer edge (1.12m) with full walkable collision from centerline to deck!
+    const startOff = (v.tBranch > 0.95) ? -0.35 : 1.12;
+    const sx=jp[0]+(vx/vl)*startOff, sz=jp[1]+(vz/vl)*startOff;
+    addWalkwayRun([[sx,jy,sz], [ex, v.y, ez]], 1.92, false);
+    MV_WALK_SEGS.push({ax:jp[0], az:jp[1], bx:ex, bz:ez, hw:1.30, ya:jy, yb:v.y});
+  }
+
+  // ---- 2. PER-VILLA SEABED-ANCHORED PILINGS, SAND STEPS & WATER-ENTRY LADDERS ----
+  const vToW=(v, lx, ly, lz)=>{
+    const cy=Math.cos(v.yaw), sy=Math.sin(v.yaw);
+    return [v.x + lx*cy + lz*sy, v.y + ly, v.z - lx*sy + lz*cy];
+  };
+  for(const v of MV_VILLAS){
+    // 12 seabed/sand-anchored pilings per villa (4x3 grid under deck beams)
+    for(const lx of [-3.35, -1.15, 1.15, 3.35]){
+      for(const lz of [-3.15, 0.0, 3.15]){
+        const wp=vToW(v, lx, -.16, lz);
+        addPiling(gJetty, wp[0], wp[2], wp[1], .13);
+      }
+    }
+    const cy=Math.cos(v.yaw), sy=Math.sin(v.yaw);
+    const rx=cy, rz=-sy, fx=sy, fz=cy;
+    if(v.beach){
+      // Wooden sand steps descending cleanly from front veranda (lz=+3.45) into the sand
+      const endW=vToW(v, 0, 0, 5.75);
+      const ySand=ter(endW[0], endW[2]) - 0.08;
+      const steps=6;
+      for(let s=0;s<steps;s++){
+        const u=(s+.5)/steps;
+        const p=vToW(v, 0, -.03 - u*(v.y - ySand), 3.50 + u*2.20);
+        addPlank(gJetty, p[0], p[1], p[2], rx,rz, fx,fz, 2.45, .065, .38, PLANK_A);
+      }
+      // Twin side stringers anchored cleanly into sand
+      for(const sx of [-1.16, 1.16]){
+        const pA=vToW(v, sx, -.08, 3.40), pB=vToW(v, sx, -(v.y - ySand)-.20, 5.75);
+        const mx=(pA[0]+pB[0])*.5, my=(pA[1]+pB[1])*.5, mz=(pA[2]+pB[2])*.5;
+        addOBox(gJetty, mx, my, mz, rx,rz, fx,fz, .12, .20, 2.55, BEAM_C, BEAM_C, .65, .45);
+        addPiling(gJetty, pB[0], pB[2], pB[1]+.28, .08);
+      }
+    } else {
+      // Water-entry ladder on ocean-facing veranda (lz=+3.50, lx=+1.85) descending into water (-0.95m)!
+      const lxL=1.95;
+      for(const railOff of [-.34, .34]){
+        const pTop=vToW(v, lxL+railOff, .65, 3.46);
+        const pBot=vToW(v, lxL+railOff, -v.y - 0.95, 3.92);
+        const segs=8;
+        for(let k=0;k<segs;k++){
+          const t0=k/segs, t1=(k+1)/segs;
+          const x0=pTop[0]+(pBot[0]-pTop[0])*t0, y0=pTop[1]+(pBot[1]-pTop[1])*t0, z0=pTop[2]+(pBot[2]-pTop[2])*t0;
+          const x1=pTop[0]+(pBot[0]-pTop[0])*t1, y1=pTop[1]+(pBot[1]-pTop[1])*t1, z1=pTop[2]+(pBot[2]-pTop[2])*t1;
+          addOBox(gJetty, (x0+x1)*.5, (y0+y1)*.5, (z0+z1)*.5, rx,rz, fx,fz, .055, (pTop[1]-pBot[1])/segs+.02, .065, BEAM_C, BEAM_C);
+        }
+      }
+      // 7 horizontal ladder rungs (including submerged steps!)
+      for(let rI=0;rI<7;rI++){
+        const u=(rI+.5)/7;
+        const py=v.y - .18 - u*(v.y + 0.72);
+        const pz=3.50 + u*.42;
+        const rp=vToW(v, lxL, py-v.y, pz);
+        addPlank(gJetty, rp[0], rp[1], rp[2], rx,rz, fx,fz, .66, .042, .11, PLANK_A);
+      }
+    }
+    // Warm 2700K hanging lantern core suspended cleanly under octagonal ceiling crown ring (emissive matKind=10)
+    const lp=vToW(v, 0, 3.25, 0.0);
+    addEllipsoid(gGlow, lp[0], lp[1], lp[2], .11, .16, .11, [1.0,.64,.28], 1.0);
+  }
+
+  // ---- 3. INSTANCED 8-SIDED OCTAGON CEDAR-SHINGLE VILLA SUPERSTRUCTURE (Outside = Inside 1:1!) ----
+  // 3a. Continuous Matching Weathered Warm-Teak Plank Deck (Inside = Outside, exact same plank width & pattern!)
+  const dW=7.4, dD=7.0, pPitch=.285, nPlanks=Math.round(dD/pPitch);
+  for(let k=0;k<nPlanks;k++){
+    const lz=-dD*.5 + (k+.5)*pPitch;
+    const segs=(k%2===0)?[[-3.67,-1.25],[-1.21,1.21],[1.25,3.67]]:[[-3.67,-2.10],[-2.06,0.35],[0.39,2.45],[2.49,3.67]];
+    for(const [xA,xB] of segs){
+      const sh=.88+.24*mr(), bc=(k%2===0)?PLANK_A:PLANK_B;
+      addPlank(gVWood, (xA+xB)*.5, -.026, lz, 1,0, 0,1, (xB-xA), .052, pPitch-.030, [bc[0]*sh,bc[1]*sh,bc[2]*sh]);
+    }
+  }
+  // Thin dark subfloor backing plane directly under indoor octagon planks (zero water/sky bleed through floor seams!)
+  const octSubR=2.76;
+  for(let s=0;s<8;s++){
+    const a0=(s-.5)*Math.PI/4, a1=(s+.5)*Math.PI/4;
+    const p0=[0,-.068,0], p1=[Math.sin(a0)*octSubR,-.068,-Math.cos(a0)*octSubR], p2=[Math.sin(a1)*octSubR,-.068,-Math.cos(a1)*octSubR];
+    pushTri(gVWood, p0, p1, p2, [.018,.014,.012],[.018,.014,.012],[.018,.014,.012], .22,.22,.22);
+  }
+  // Sub-deck perimeter & cross timber joists (with baked under-deck Contact AO)
+  for(const lx of [-3.45, -1.15, 1.15, 3.45]) addBox(gVWood, lx, -.17, 0, .18, .24, dD-.1, BEAM_C, .42);
+  for(const lz of [-3.25, 0.0, 3.25]) addBox(gVWood, 0, -.17, lz, dW-.1, .24, .18, BEAM_C, .42);
+
+  // 3b. Slim 2-Rail Wooden Veranda Railing + Perimeter Corner Posts (ZERO clutter, ZERO chairs/loungers!)
+  const rPosts=[
+    [-3.52,-3.32],[-1.12,-3.32],[1.12,-3.32],[3.52,-3.32],
+    [-3.52,0],[3.52,0],
+    [-3.52,3.32],[-1.45,3.32],[1.45,3.32],[2.55,3.32],[3.52,3.32]
+  ];
+  for(const [px0,pz0] of rPosts){
+    addBox(gVWood, px0, .48, pz0, .10, .96, .10, EXT_POST, .78);
+  }
+  const addRail=(x0,z0,x1,z1)=>{
+    const mx=(x0+x1)*.5, mz=(z0+z1)*.5, l=Math.hypot(x1-x0,z1-z0);
+    const fx=(x1-x0)/l, fz=(z1-z0)/l, rx=fz, rz=-fx;
+    for(const [ry,rw,rh] of [[.92,.075,.055],[.48,.048,.042]]){
+      addOBox(gVWood, mx, ry, mz, rx,rz, fx,fz, rw, rh, l, EXT_POST, BEAM_C, .84, .68);
+    }
+  };
+  addRail(-3.52,-3.32,-1.12,-3.32); addRail(1.12,-3.32,3.52,-3.32); // back (center open for jetty T-branch)
+  addRail(-3.52,-3.32,-3.52,3.32);  addRail(3.52,-3.32,3.52,3.32);  // left & right sides
+  addRail(-3.52,3.32,-1.45,3.32);   addRail(2.55,3.32,3.52,3.32);   // front (center open for beach steps, right-mid for water ladder)
+
+  // 3c. REGULAR 8-SIDED OCTAGON CABIN WALLS (Inner diameter = 5.30m, R_in = 2.65m, wall height = 2.50m)
+  //     ONLY 2 OPENINGS (180 deg directly opposite, ZERO windows, ZERO door leaves, ZERO curtains):
+  //       Facet 0 (jetty-facing, -Z): 1.15m x 2.15m open entrance doorway
+  //       Facet 4 (ocean-facing, +Z): 1.70m x 2.20m wide open lagoon-view opening
+  //       Remaining 6 facets (1,2,3,5,6,7): 100% SOLID walls!
+  const Rin=2.65, Rout=2.81, wH=2.50;
+  const RcIn=Rin/Math.cos(Math.PI/8), RcOut=Rout/Math.cos(Math.PI/8);
+  const sideIn=2*Rin*Math.tan(Math.PI/8), sideOut=2*Rout*Math.tan(Math.PI/8);
+
+  // 8 Vertical Exterior Honey-Teak Corner Posts (#5E4028) + 8 Interior Framing Corner Posts (#6E4E33)
+  for(let k=0;k<8;k++){
+    const ang=(k+.5)*Math.PI/4;
+    const cxO=Math.sin(ang)*RcOut, czO=-Math.cos(ang)*RcOut;
+    const cxI=Math.sin(ang)*RcIn,  czI=-Math.cos(ang)*RcIn;
+    addBox(gVWood, cxO, wH*.5, czO, .16, wH, .16, EXT_POST, .76);
+    addBox(gVInt,  cxI, wH*.5, czI, .14, wH, .14, INT_TRIM, .62); // Interior corner framing post + corner Contact AO!
+  }
+
+  // Helper to build one wall segment along facet (center at u0..u1 along tangent, height y0..y1)
+  // Exterior = interlocking horizontal honey-teak planks (gVWood, matKind=7)
+  // Interior = smooth warm cream lime-plaster panel (gVInt, matKind=9) + baseboard & header trim!
+  for(let k=0;k<8;k++){
+    const ang=k*Math.PI/4;
+    const nx=Math.sin(ang), nz=-Math.cos(ang); // outward facet normal (k=0 -> -Z jetty, k=4 -> +Z lagoon!)
+    const tx=Math.cos(ang), tz=Math.sin(ang);  // facet tangent
+    const openW=(k===0)?1.15:((k===4)?1.70:0.0);
+    const openH=(k===0)?2.15:((k===4)?2.20:0.0);
+
+    const addWallSpan=(uA, uB, yA, yB, isTopHeader)=>{
+      const spanW=uB-uA, spanH=yB-yA; if(spanW<.03 || spanH<.03) return;
+      const um=(uA+uB)*.5, ym=(yA+yB)*.5;
+      // 1) Exterior: horizontal interlocking honey-teak timber planks (#8A6444, 0.25m courses!)
+      const nCourses=Math.max(1, Math.round(spanH/.25));
+      const ch=spanH/nCourses;
+      for(let c=0;c<nCourses;c++){
+        const cy0=yA+(c+.5)*ch;
+        const sh=.85+.28*mr();
+        const col=[EXT_TEAK[0]*sh, EXT_TEAK[1]*sh, EXT_TEAK[2]*sh];
+        const eAo=(cy0>wH-.38)?.54:((cy0<.24)?.68:.92); // Contact AO under eave & near deck
+        const px0=nx*(Rout-.04)+tx*um, pz0=nz*(Rout-.04)+tz*um;
+        addOBox(gVWood, px0, cy0, pz0, tx,tz, nx,nz, spanW-.01, ch-.016, .085, col, col, eAo, eAo*.72);
+      }
+      // 2) Interior: smooth warm cream lime-plaster panel (#DDD3C2) with corner Contact AO!
+      const pxi=nx*(Rin+.03)+tx*um, pzi=nz*(Rin+.03)+tz*um;
+      const inAo=(isTopHeader)?.64:.92;
+      addOBox(gVInt, pxi, ym, pzi, tx,tz, nx,nz, spanW-.02, spanH-.02, .065, INT_PLASTER, INT_PLASTER, inAo, inAo*.82);
+    };
+
+    if(openW > 0.01){
+      const hwO=openW*.5;
+      addWallSpan(-sideOut*.5, -hwO, 0, wH, false);
+      addWallSpan( hwO,  sideOut*.5, 0, wH, false);
+      addWallSpan(-hwO,  hwO, openH, wH, true);
+      // Clean honey-teak doorway jambs & header framing (ZERO door leaves, ZERO glass, ZERO curtains!)
+      for(const sgn of [-1, 1]){
+        const jx=nx*((Rin+Rout)*.5)+tx*(sgn*hwO), jz=nz*((Rin+Rout)*.5)+tz*(sgn*hwO);
+        addOBox(gVInt, jx, openH*.5, jz, tx,tz, nx,nz, .095, openH, .20, INT_TRIM, INT_TRIM, .76, .62);
+      }
+      const hx=nx*((Rin+Rout)*.5), hz=nz*((Rin+Rout)*.5);
+      addOBox(gVInt, hx, openH+.05, hz, tx,tz, nx,nz, openW+.16, .10, .20, INT_TRIM, INT_TRIM, .72, .58);
+      // Baseboard on left/right of opening
+      for(const [uA,uB] of [[-sideIn*.5,-hwO],[hwO,sideIn*.5]]){
+        const um=(uA+uB)*.5, bw=uB-uA;
+        if(bw>.05) addOBox(gVInt, nx*(Rin-.01)+tx*um, .085, nz*(Rin-.01)+tz*um, tx,tz, nx,nz, bw, .17, .055, INT_TRIM, INT_TRIM, .68, .48);
+      }
+    } else {
+      // 100% Solid wall facet
+      addWallSpan(-sideOut*.5, sideOut*.5, 0, wH, false);
+      // Interior honey-teak baseboard (#6E4E33)
+      addOBox(gVInt, nx*(Rin-.01), .085, nz*(Rin-.01), tx,tz, nx,nz, sideIn, .17, .055, INT_TRIM, INT_TRIM, .68, .48);
+    }
+    // Interior top header beam (#6E4E33) on all 8 facets
+    addOBox(gVInt, nx*(Rin-.01), wH-.07, nz*(Rin-.01), tx,tz, nx,nz, sideIn+.06, .15, .12, INT_TRIM, INT_TRIM, .58, .46);
+  }
+
+  // 3d. MATCHED 8-SIDED FLARED CEDAR-SHINGLE EXTERIOR ROOF + VAULTED RADIAL TIMBER INTERIOR CEILING!
+  const addBeam=(a,b,rad,col,ao)=>{
+    const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2], l=Math.hypot(dx,dy,dz)||1;
+    const nx=dx/l, ny=dy/l, nz=dz/l;
+    let px0=Math.abs(ny)<.9?-nz:0, py0=0, pz0=Math.abs(ny)<.9?nx:1;
+    const pl=Math.hypot(px0,py0,pz0)||1; px0/=pl; pz0/=pl;
+    const qx=ny*pz0-nz*py0, qy=nz*px0-nx*pz0, qz=nx*py0-ny*px0;
+    const S=4, at=(o,i)=>{const t=(i+.5)/S*6.283185;return [o[0]+(px0*Math.cos(t)+qx*Math.sin(t))*rad, o[1]+(py0*Math.cos(t)+qy*Math.sin(t))*rad, o[2]+(pz0*Math.cos(t)+qz*Math.sin(t))*rad]};
+    const aV=ao||.68;
+    for(let i=0;i<S;i++) pushQuad(gVWood, at(a,i), at(a,i+1), at(b,i+1), at(b,i), col,col,col,col, aV,aV,aV,aV);
+  };
+
+  // Exterior Flared 8-Sided Conical-Hipped Cedar-Shingle Roof (2-angle gentle flare near eaves -> crisp apex + finial!)
+  // Profile rings (circumradius to corners, y height):
+  const rProf=[
+    {r:4.08, y:2.28}, // outer flared eave overhang
+    {r:3.22, y:2.94}, // gentle flare knuckle (2-angle curve!)
+    {r:1.74, y:4.08}, // mid upper slope
+    {r:0.24, y:5.20}  // apex collar
+  ];
+  for(let seg=0;seg<rProf.length-1;seg++){
+    const r0=rProf[seg].r, y0=rProf[seg].y, r1=rProf[seg+1].r, y1=rProf[seg+1].y;
+    const subV=4;
+    for(let k=0;k<8;k++){
+      const a0=(k-.5)*Math.PI/4, a1=(k+.5)*Math.PI/4;
+      for(let iv=0;iv<subV;iv++){
+        const v0=iv/subV, v1=(iv+1)/subV;
+        const ra=r0+(r1-r0)*v0, ya=y0+(y1-y0)*v0;
+        const rb=r0+(r1-r0)*v1, yb=y0+(y1-y0)*v1;
+        const p0=[Math.sin(a0)*ra, ya, -Math.cos(a0)*ra];
+        const p1=[Math.sin(a1)*ra, ya, -Math.cos(a1)*ra];
+        const p2=[Math.sin(a1)*rb, yb, -Math.cos(a1)*rb];
+        const p3=[Math.sin(a0)*rb, yb, -Math.cos(a0)*rb];
+        const sh=.88+.24*mr();
+        const c=[CEDAR_BASE[0]*sh, CEDAR_BASE[1]*sh, CEDAR_BASE[2]*sh];
+        const ao0=.74+.22*(seg/3), ao1=.78+.22*((seg+v1)/3);
+        pushQuad(gVThatch, p0, p1, p2, p3, c, c, c, c, ao0, ao0, ao1, ao1);
+      }
+    }
+  }
+  // Clean horizontal warm-brown fascia board (#6B4E37) + crisp overhanging eave soffit around all 8 sides!
+  for(let k=0;k<8;k++){
+    const a0=(k-.5)*Math.PI/4, a1=(k+.5)*Math.PI/4;
+    const rE=4.08, yE=2.28, fH=.14, rW=RcOut;
+    const p0=[Math.sin(a0)*rE, yE, -Math.cos(a0)*rE], p1=[Math.sin(a1)*rE, yE, -Math.cos(a1)*rE];
+    const p2=[Math.sin(a1)*rE, yE-fH, -Math.cos(a1)*rE], p3=[Math.sin(a0)*rE, yE-fH, -Math.cos(a0)*rE];
+    const p4=[Math.sin(a1)*rW, wH-.04, -Math.cos(a1)*rW], p5=[Math.sin(a0)*rW, wH-.04, -Math.cos(a0)*rW];
+    // Horizontal warm-brown fascia board (gVWood matKind=7)
+    pushQuad(gVWood, p0, p1, p2, p3, FASCIA_C, FASCIA_C, FASCIA_C, FASCIA_C, .84,.84,.68,.68);
+    // Exterior eave overhang underside soffit (darkened Contact AO)
+    pushQuad(gVWood, p3, p2, p4, p5, RAFTER_C, RAFTER_C, RAFTER_C, RAFTER_C, .46,.46,.34,.34);
+    // Exposed exterior eave rafter tail under overhang
+    const am=k*Math.PI/4;
+    addBeam([Math.sin(am)*(Rout+.10), wH-.07, -Math.cos(am)*(Rout+.10)], [Math.sin(am)*(rE-.15), yE-.10, -Math.cos(am)*(rE-.15)], .048, RAFTER_C, .44);
+  }
+  // Small tapered octagonal finial tip at roof apex (#6B4E37 warm brown cedar cap)
+  for(let k=0;k<8;k++){
+    const a0=(k-.5)*Math.PI/4, a1=(k+.5)*Math.PI/4;
+    const rB=.26, yB=5.16, yT=5.62;
+    const p0=[Math.sin(a0)*rB, yB, -Math.cos(a0)*rB], p1=[Math.sin(a1)*rB, yB, -Math.cos(a1)*rB];
+    pushTri(gVWood, p0, p1, [0, yT, 0], FASCIA_C, FASCIA_C, EXT_POST, .92,.92,.96);
+  }
+
+  // Interior 8-Sided Vaulted Radial Timber Ceiling (#7D5B3E) + 8 Hip Rafters + 8 Intermediate Ribs (#5C3E26) + Raised Crown Ring (#63442B)!
+  const rCrown=0.72, yCrown=4.62;
+  for(let k=0;k<8;k++){
+    const a0=(k-.5)*Math.PI/4, a1=(k+.5)*Math.PI/4, am=k*Math.PI/4;
+    // Vaulted radial timber planks (exact underside of 8-sided roof, subdivided into 5 concentric boards per facet!)
+    for(let b=0;b<5;b++){
+      const t0=b/5, t1=(b+1)/5;
+      const ra=RcIn+(rCrown-RcIn)*t0, ya=(wH-.02)+(yCrown-(wH-.02))*t0;
+      const rb=RcIn+(rCrown-RcIn)*t1, yb=(wH-.02)+(yCrown-(wH-.02))*t1;
+      const p0=[Math.sin(a0)*ra, ya, -Math.cos(a0)*ra], p1=[Math.sin(a1)*ra, ya, -Math.cos(a1)*ra];
+      const p2=[Math.sin(a1)*rb, yb, -Math.cos(a1)*rb], p3=[Math.sin(a0)*rb, yb, -Math.cos(a0)*rb];
+      const sh=.90+.20*mr(), c=[CEIL_PLANK[0]*sh, CEIL_PLANK[1]*sh, CEIL_PLANK[2]*sh];
+      const aoB=.46+.44*t0; // Contact AO dark in eave crevices, warm near crown ring!
+      pushQuad(gVWood, p1, p0, p3, p2, c, c, c, c, aoB, aoB, aoB+.08, aoB+.08);
+    }
+    // 8 Dark honey-teak hip rafters along octagon corners (#5C3E26)
+    addBeam([Math.sin(a0)*(RcIn-.05), wH-.09, -Math.cos(a0)*(RcIn-.05)], [Math.sin(a0)*(rCrown-.02), yCrown-.12, -Math.cos(a0)*(rCrown-.02)], .072, RAFTER_C, .58);
+    // 8 Intermediate radial ribs bisecting each facet (#5C3E26)
+    addBeam([Math.sin(am)*(Rin-.05), wH-.09, -Math.cos(am)*(Rin-.05)], [Math.sin(am)*(rCrown*.92), yCrown-.12, -Math.cos(am)*(rCrown*.92)], .052, RAFTER_C, .62);
+    // Raised octagonal wooden center crown ring (#63442B)
+    const c0=[Math.sin(a0)*rCrown, yCrown-.15, -Math.cos(a0)*rCrown], c1=[Math.sin(a1)*rCrown, yCrown-.15, -Math.cos(a1)*rCrown];
+    const c2=[Math.sin(a1)*rCrown, yCrown+.12, -Math.cos(a1)*rCrown], c3=[Math.sin(a0)*rCrown, yCrown+.12, -Math.cos(a0)*rCrown];
+    pushQuad(gVWood, c0, c1, c2, c3, CROWN_C, CROWN_C, CROWN_C, CROWN_C, .64,.64,.78,.78);
+    // Recessed octagonal ceiling cap inside crown ring
+    pushTri(gVWood, [0,yCrown+.12,0], [Math.sin(a1)*rCrown,yCrown+.12,-Math.cos(a1)*rCrown], [Math.sin(a0)*rCrown,yCrown+.12,-Math.cos(a0)*rCrown], CEIL_PLANK, CEIL_PLANK, CEIL_PLANK, .76,.62,.62);
+  }
+
+  // 3e. INTERIOR PROPS (1 Bed pointing straight at Facet 4 lagoon view + 2 Pillows + 1 Bedside Cube + 1 Flat Jute Rug + 1 Slatted Square Lantern!)
+  // Flat natural woven jute rug (#A99274)
+  addBox(gVInt, -.70, .024, -.10, 2.30, .026, 2.00, RUG, .86);
+  // Compact low wooden platform bed (#6B4B30) beside entrance with foot pointing STRAIGHT toward Facet 4 (+Z open lagoon view!)
+  const bx=-1.25, bz=-.18;
+  addBox(gVInt, bx, .14, bz, 1.66, .24, 1.94, BED_FRM, .46);            // low walnut-teak platform base
+  addBox(gVInt, bx, .66, bz-.94, 1.72, .94, .10, BED_FRM, .64);         // clean headboard on -Z side
+  addBox(gVInt, bx, .37, bz+.04, 1.54, .22, 1.78, MATTRESS, .94);       // matte off-white linen mattress (#E2DCD1)
+  addEllipsoid(gVInt, bx-.35, .54, bz-.56, .31, .11, .20, PILLOW, .95); // pillow 1
+  addEllipsoid(gVInt, bx+.35, .54, bz-.56, .31, .11, .20, PILLOW, .95); // pillow 2
+  // 1 Plain wooden bedside cube (#6B4B30) beside headboard
+  addBox(gVInt, bx+1.12, .24, bz-.72, .42, .46, .42, BED_FRM, .54);
+  // 1 Compact slatted square wooden hanging lantern (#7A5636) suspended from center of octagonal crown ring!
+  addBox(gVWood, 0, 4.02, 0, .032, 1.44, .032, RAFTER_C, .72);          // suspension cord/rod
+  const lY=3.25, lS=.19, lH=.42;
+  // Square top & bottom wooden lantern frames
+  for(const fy of [lY-lH*.5, lY+lH*.5]){
+    addBox(gVInt, 0, fy,  lS, lS*2+.03, .035, .035, LANT_WOOD, .88);
+    addBox(gVInt, 0, fy, -lS, lS*2+.03, .035, .035, LANT_WOOD, .88);
+    addBox(gVInt,  lS, fy, 0, .035, .035, lS*2+.03, LANT_WOOD, .88);
+    addBox(gVInt, -lS, fy, 0, .035, .035, lS*2+.03, LANT_WOOD, .88);
+  }
+  // Vertical wooden slats on all 4 sides of the square lantern (matching Ref 1798398843482.png!)
+  for(const o of [-.18, -.09, 0, .09, .18]){
+    addBox(gVInt, o, lY,  lS, .024, lH, .024, LANT_WOOD, .92);
+    addBox(gVInt, o, lY, -lS, .024, lH, .024, LANT_WOOD, .92);
+    addBox(gVInt,  lS, lY, o, .024, lH, .024, LANT_WOOD, .92);
+    addBox(gVInt, -lS, lY, o, .024, lH, .024, LANT_WOOD, .92);
+  }
+
+  // ---- 4. UPLOAD BATCHES (Only 6 total draw calls for entire resort!) ----
+  const mvOne=(g,kind,em,inRef)=>{const b=createInstancedBatch(g,1,kind,0,0,0);b.add(0,0,0,0,1,1,1,0,1,1,1,em||0);b.upload();MESH_BATCHES.push(b);if(inRef)REF_BATCHES.push(b);return b};
+  mvOne(gJetty, 7, 0, true);
+  mvOne(gBol,   9, 0, true);
+  mvOne(gGlow, 10, .95, true);
+
+  const bVW=createInstancedBatch(gVWood,   MV_VILLAS.length, 7, 0, 0, 0);
+  const bVT=createInstancedBatch(gVThatch, MV_VILLAS.length, 8, 0, 0, 0);
+  const bVI=createInstancedBatch(gVInt,    MV_VILLAS.length, 9, 0, 0, 0);
+  for(const v of MV_VILLAS){
+    bVW.add(v.x, v.y, v.z, v.yaw, 1,1,1, 0, 1,1,1, 0);
+    bVT.add(v.x, v.y, v.z, v.yaw, 1,1,1, 0, 1,1,1, 0);
+    bVI.add(v.x, v.y, v.z, v.yaw, 1,1,1, 0, 1,1,1, 0);
+  }
+  bVW.upload(); bVT.upload(); bVI.upload();
+  MESH_BATCHES.push(bVW, bVT, bVI);
+  REF_BATCHES.push(bVW, bVT, bVI);
+}
+
 function pkTick(t){
   if(!PK)return; const win=got==NW, X=pkPetal.xfmData;
   for(let i=0;i<PD.length;i++){
@@ -2530,6 +3947,12 @@ const bar=[0,1].map(i=>{const d=document.createElement('div');d.style.cssText='p
 const cbtn=document.createElement('button');cbtn.textContent='CINEMA';
 cbtn.style.cssText='position:fixed;left:14px;top:14px;z-index:31;padding:9px 16px;border-radius:20px;border:1px solid rgba(255,255,255,.2);background:rgba(10,14,20,.6);color:#fff;letter-spacing:2px';
 if(PK)document.body.appendChild(cbtn);
+const fsBtn=document.createElement('button');fsBtn.textContent='FULLSCREEN';
+fsBtn.style.cssText='position:fixed;left:118px;top:14px;z-index:31;padding:9px 14px;border-radius:20px;border:1px solid rgba(255,255,255,.2);background:rgba(10,14,20,.6);color:#fff;letter-spacing:1.5px;font-size:11px;cursor:pointer';
+const syncFs=()=>{const on=!!(document.fullscreenElement||document.webkitFullscreenElement);fsBtn.textContent=on?'EXIT FS':'FULLSCREEN';fsBtn.style.borderColor=on?'rgba(235,195,120,.65)':'rgba(255,255,255,.2)';fsBtn.style.color=on?'#f5d796':'#fff';};
+fsBtn.onclick=()=>{const el=document.documentElement;if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document);}else{(el.requestFullscreen||el.webkitRequestFullscreen).call(el);}};
+document.addEventListener('fullscreenchange',syncFs);document.addEventListener('webkitfullscreenchange',syncFs);
+document.body.appendChild(fsBtn);
 const cineEnd=()=>{CT=-1;[px,ey,pz,yaw,pitch]=CS;tyaw=yaw;tpitch=pitch;bar.forEach(d=>d.style.display='none');cbtn.textContent='CINEMA'};
 const cineGo=()=>{CS=[px,ey,pz,yaw,pitch];CT=0;cineSeen=true;bar.forEach(d=>d.style.display='block');cbtn.textContent='SKIP'};
 cbtn.addEventListener('pointerdown',e=>{e.stopPropagation();CT<0?cineGo():cineEnd()});
@@ -3038,7 +4461,7 @@ function drawPasses(t,jx,jy,partCount){
     gl.clearDepth(1.0); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     drawWorldGeom(refW,refH,[px,-ey,pz],[yaw,-pitch],0,0,t,goldVal,1.0,0.0);
     // Reflect Sacred Golden Tree + Arched Bridge + Island into the planar water reflection FBO!
-    if(!(POFF&1)&&REF_BATCHES.length&&((px-CX)*(px-CX)+(pz-CZ)*(pz-CZ)<21025)){
+    if(!(POFF&1)&&REF_BATCHES.length&&(((px-CX)*(px-CX)+(pz-CZ)*(pz-CZ)<21025)||((px+142)*(px+142)+(pz-75)*(pz-75)<36100))){
       gl.useProgram(pMesh.p);
       gl.uniform2f(pMesh.u('R'),refW,refH); gl.uniform2f(pMesh.u('A'),yaw,-pitch); gl.uniform2f(pMesh.u('JT'),0,0);
       gl.uniform3f(pMesh.u('P'),px,-ey,pz); gl.uniform3f(pMesh.u('uWalk'),px,ey,pz);
@@ -3054,6 +4477,7 @@ function drawPasses(t,jx,jy,partCount){
       }
       gl.bindVertexArray(null);
     }
+    drawVolumetricWaterfall(refW,refH,[px,-ey,pz],[yaw,-pitch],0,0,t,goldVal,1.0,0.0);
     drawSkyPass(refW,refH,[yaw,-pitch],0,0,t,goldVal,0.0);
   }
 
@@ -3111,6 +4535,9 @@ function drawPasses(t,jx,jy,partCount){
     gl.drawArraysInstanced(gl.TRIANGLES,0,b.vCount,b.count);
   }
   gl.bindVertexArray(null);qe();
+
+  // PASS 1b-wf: 3-Layer Volumetric Mountain Waterfall + Plunge Splash + 36 Rising Mist (3 draw calls)
+  if(!(POFF&16)) drawVolumetricWaterfall(rw,rh,[px,ey,pz],[yaw,pitch],jx,jy,t,goldVal,0.0,1.0);
 
   // PASS 1c: Additive Soft Sprites (Fireflies, Waystone Halos, Shooting Star)
   gl.depthFunc(gl.LESS); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
@@ -3367,9 +4794,9 @@ if(/[?&]profile/.test(location.search)){const iv=setInterval(()=>{if(on){clearIn
   try {
     if (window.__LD) __LD.set(0.08, 'Loading pre-baked 3D world');
     const [bTer, bMono, bN, bF, bPL, iAlbN, iAlbG, iShad, iC, iZ, iWave] = await Promise.all([
-      loadBuf('./assets/terrain.bin.z', 'Loading 3D terrain mesh'),
+      loadBuf('./assets/terrain.bin.z?v=wf4', 'Loading 3D terrain mesh'),
       loadBuf('./assets/monoliths.bin.z', 'Loading 3D monolith meshes'),
-      loadBuf('./assets/tN.f16.z', 'Loading terrain normals'),
+      loadBuf('./assets/tN.f16.z?v=wf4', 'Loading terrain normals'),
       loadBuf('./assets/tF.f16.z', 'Loading horizon normals'),
       loadBuf('./assets/tPL.f16.z', 'Loading NASA Jupiter & rings'),
       loadImg('./assets/tAlbN.webp', 'Loading night landscape'),
@@ -3392,6 +4819,27 @@ if(/[?&]profile/.test(location.search)){const iv=setInterval(()=>{if(on){clearIn
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iData, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
       terCnt = ni;
+    }
+    // Single Source of Truth: Build volumetric waterfall directly from the EXACT GPU-loaded carved tN.f16.z heightfield!
+    {
+      const f16u = new Uint16Array(bN);
+      const f16to32 = (h) => {
+        const s = (h >> 15) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+        if (e === 0) return s * (m / 1024) * 6.103515625e-5;
+        if (e === 31) return m ? NaN : s * Infinity;
+        return s * (1 + m / 1024) * Math.pow(2, e - 15);
+      };
+      const wfTer = (x, z) => {
+        const u = Math.max(0, Math.min(1534.999, (x + 400.0) / 800.0 * 1535.0));
+        const v = Math.max(0, Math.min(1534.999, (z + 400.0) / 800.0 * 1535.0));
+        const ix = u | 0, iz = v | 0, fx = u - ix, fz = v - iz;
+        const h00 = f16to32(f16u[(iz * 1536 + ix) * 4]);
+        const h10 = f16to32(f16u[(iz * 1536 + ix + 1) * 4]);
+        const h01 = f16to32(f16u[((iz + 1) * 1536 + ix) * 4]);
+        const h11 = f16to32(f16u[((iz + 1) * 1536 + ix + 1) * 4]);
+        return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+      };
+      buildVolumetricWaterfall(wfTer);
     }
     // Upload Monolith 3D Mesh VAO (vec3 pos, vec3 nor, vec2 mat/ao)
     {
