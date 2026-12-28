@@ -517,11 +517,12 @@ void main(){
 const TER_VS=`#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
 uniform vec2 R,A,JT;
 uniform vec3 P;
-out vec3 vW;
+out vec3 vW,vGN;
 void main(){
-  vW=aPos;
+  vW=aPos; vGN=aNrm;
   vec3 f=vec3(cos(A.y)*sin(A.x),sin(A.y),cos(A.y)*cos(A.x));
   vec3 r=normalize(cross(vec3(0,1,0),f));
   vec3 u=cross(f,r);
@@ -550,7 +551,7 @@ uniform vec3 P;
 uniform float T,PF,TO,uClipY,uTone;
 uniform vec4 WP[7], LP[8];
 uniform sampler2D N,FR,SB,SBG,SHD,NZ;
-in vec3 vW;
+in vec3 vW,vGN;
 out vec4 O;
 const float SBW=800.;
 vec4 smp(vec2 q,float t){
@@ -651,9 +652,31 @@ void main(){
     sh=mix(sh,1.,.65*st); ao=mix(ao,1.,.6*st);
   }
 
+  // STEEP CLIFF MATERIAL (locked waterfall corridor excluded)
+  vec3 gn=normalize(vGN);
+  float lockD=max(max(-126.-q.x,q.x+92.),max(-235.-q.y,q.y+60.));
+  float cliff=(1.-smoothstep(.72,.80,gn.y))*smoothstep(14.,30.,p.y)*smoothstep(0.,6.,lockD);
+  if(cliff>0.){
+    vec3 r1=tri(p,gn,0.,26.,t,PF), r2=tri(p+31.7,gn,0.,97.,t,PF);
+    float detail=dot(r1,vec3(.333))/.41, broad=dot(r2,vec3(.333))/.41;
+    float wob=textureLod(NZ,q*.0021,0.).r*9.+textureLod(NZ,vec2(q.x+q.y,p.y)*.004,0.).r*5.;
+    float band=sin((p.y+wob)*.33)*.5+sin((p.y+wob)*.89)*.3+sin((p.y+wob)*.13)*.4;
+    vec3 rock=mix(vec3(.150,.138,.128),vec3(.215,.170,.128),smoothstep(-.5,.6,band+broad-1.));
+    rock*=clamp(pow(mix(detail,broad,.45),1.25),.68,1.32)*(1.+.09*band);
+    float moss=smoothstep(.65,.76,gn.y)*smoothstep(.45,.72,textureLod(NZ,q*.011,0.).r)*(1.-smoothstep(120.,180.,p.y));
+    rock=mix(rock,vec3(.055,.092,.036)*clamp(detail,.7,1.3),moss*.75);
+    // micro relief from the rock texture itself
+    float hx=dot(tri(p+vec3(.9,0.,0.),gn,0.,26.,t,PF)-r1,vec3(.333)), hy=dot(tri(p+vec3(0.,.9,0.),gn,0.,26.,t,PF)-r1,vec3(.333)), hz=dot(tri(p+vec3(0.,0.,.9),gn,0.,26.,t,PF)-r1,vec3(.333));
+    vec3 g=vec3(hx,hy,hz); g-=gn*dot(g,gn);
+    vec3 cn=normalize(gn-g*1.6);
+    alb=mix(alb,rock,cliff); n=normalize(mix(n,cn,cliff));
+    ao=mix(ao,.90,cliff); sh=mix(sh,1.,cliff); rk=mix(rk,.35,cliff);
+  }
+
   alb*=mix(1.,.62,wetSurf*(.45+.55*rk));
   float clSh=1.-.32*smoothstep(.45,.80,textureLod(NZ,(q*.016+vec2(T*.018,T*.012))/16.,0.).r);
   float df=max(dot(n,SUN),0.)*sh*clSh;
+  float wr1=max(dot(n,SUN)*.5+.5,0.); df=mix(df,mix(df,wr1*wr1*clSh,.6),cliff);
   vec3 mAO=mix(vec3(ao*ao),vec3(ao),clamp(alb*2.3,0.,1.));
   vec3 amb=mix(mix(vec3(.006,.010,.024),vec3(.042,.054,.074),uGold),mix(vec3(.026,.042,.078),vec3(.145,.195,.225),uGold),n.y*.5+.5);
   vec3 sunBounce=vec3(.34,.22,.11)*(.28+.72*max(-dot(n,SUN),0.))*(1.-n.y*.65)*(.35+SUN.y);
@@ -1196,6 +1219,7 @@ void main(){
     float wrap=max(dot(n,SUN)*.5+.5,0.)*.16;
     col+=alb*SC*(sss+wrap);
   }
+  if(uMatKind>1.5 && uMatKind<2.5) col=max(col,alb*(SC*.40+amb*1.6));
   // Warm golden sun rim on bark & stone
   col+=vec3(.45,.65,1.0)*pow(clamp(1.-max(dot(n,-rd),0.),0.,1.),3.2)*max(dot(n,SUN)+.2,0.)*.14;
   // Warm waystone light bounce on nearby palms/grass
@@ -2069,7 +2093,8 @@ for(let n=0;n<GRASS_MAX*6 && grassBatch.count<GRASS_MAX;n++){
   // Skip pure white outer beach sand
   if(rr>56 && y<2.4) continue;
   const rv=rvM(x,z); if(rv[0]>.04) continue;
-  // Skip steep slopes
+  // Skip steep slopes (normal.y < .72) and give the rest a lit, soft look
+  { const gx=(ter(x+.6,z)-y)/.6, gz=(ter(x,z+.6)-y)/.6; if(1/Math.sqrt(1+gx*gx+gz*gz)<.72) continue; }
   if(Math.abs(ter(x+.6,z)-y)>.38 || Math.abs(ter(x,z+.6)-y)>.38) continue;
   const s=.75+prnd()*.85, sh=.78+prnd()*.44;
   grassBatch.add(x,y-.03,z,prnd()*6.283,s,s*(.85+prnd()*.45),s,prnd(),.85*sh,1.0*sh,.82*sh,0);
@@ -3938,7 +3963,178 @@ MONOS.forEach(([o,d,sc],k)=>{const th=SYAW+o;OBS.push({x:SX+Math.sin(th)*d,z:SZ+
 OBS.push({x:-145,z:135,r:135*.22*.78,top:95*.22+6,bot:-10},{x:-198,z:155,r:125*.16*.78,top:90*.16+6,bot:-10});
 PALM_OBS.forEach(p=>OBS.push(p));
 const hitObs=(x,y,z)=>{for(const o of OBS){const dx=x-o.x,dz=z-o.z;if(dx*dx+dz*dz<o.r*o.r&&y<o.top&&y>o.bot-1.5)return true}return false};
-const solidF=(x,y,z)=>y<ter(x,z)+1.2||hitObs(x,y,z);
+let liveTer = null;
+const flyTer = (x, z) => (liveTer ? liveTer(x, z) : ter(x, z));
+const FLY_WATER_MIN_Y = 1.35;
+const FLY_TER_CLEAR = 1.6;
+const FLY_TER_RAD = 2.0;
+const FLY_RING = [
+  [1, 0], [0.70710678, 0.70710678], [0, 1], [-0.70710678, 0.70710678],
+  [-1, 0], [-0.70710678, -0.70710678], [0, -1], [0.70710678, -0.70710678]
+];
+function flyTerProbe(x, y, z) {
+  const hc = flyTer(x, z);
+  let maxH = hc;
+  const lim = y - FLY_TER_CLEAR;
+  let ox = 0, oz = 0;
+  for (let k = 0; k < 8; k++) {
+    const rx = FLY_RING[k][0], rz = FLY_RING[k][1];
+    const h = flyTer(x + rx * FLY_TER_RAD, z + rz * FLY_TER_RAD);
+    if (h > maxH) maxH = h;
+    if (h > lim) {
+      const w = Math.min(12, h - lim + 0.25);
+      ox -= rx * w;
+      oz -= rz * w;
+    }
+  }
+  if (maxH <= lim) return { hit: false, maxH, hc, nx: 0, nz: 0, slope: 0 };
+  const gx = (flyTer(x + 1.0, z) - flyTer(x - 1.0, z)) * 0.5;
+  const gz = (flyTer(x, z + 1.0) - flyTer(x, z - 1.0)) * 0.5;
+  const gradMag = Math.hypot(gx, gz);
+  const ringSlope = (maxH - hc) / FLY_TER_RAD;
+  const slope = Math.max(gradMag, ringSlope);
+  const olen = Math.hypot(ox, oz);
+  if (olen > 1e-4) {
+    ox /= olen; oz /= olen;
+  } else if (gradMag > 1e-4) {
+    ox = -gx / gradMag; oz = -gz / gradMag;
+  } else {
+    ox = 0; oz = 1;
+  }
+  return { hit: true, maxH, hc, nx: ox, nz: oz, slope };
+}
+function flyVillaConeR(ly) {
+  if (ly < -3.0 || ly > 6.42) return -1;
+  if (ly <= 1.35) return 3.85;
+  if (ly <= 2.32) return 4.95;
+  if (ly <= 2.94) return 4.95 + (4.45 - 4.95) * ((ly - 2.32) / (2.94 - 2.32));
+  if (ly <= 4.08) return 4.45 + (2.98 - 4.45) * ((ly - 2.94) / (4.08 - 2.94));
+  if (ly <= 5.20) return 2.98 + (1.45 - 2.98) * ((ly - 4.08) / (5.20 - 4.08));
+  return 1.45 * Math.max(0, 1 - (ly - 5.20) / (6.42 - 5.20));
+}
+function flyVillaConeTopY(d) {
+  if (d <= 0) return 6.42;
+  if (d <= 1.45) return 5.20 + (6.42 - 5.20) * (1 - d / 1.45);
+  if (d <= 2.98) return 4.08 + (5.20 - 4.08) * (1 - (d - 1.45) / (2.98 - 1.45));
+  if (d <= 4.45) return 2.94 + (4.08 - 2.94) * (1 - (d - 2.98) / (4.45 - 2.98));
+  if (d <= 4.95) return 2.32 + (2.94 - 2.32) * (1 - (d - 4.45) / (4.95 - 4.45));
+  return -999;
+}
+function resolveFlyStructures(x, y, z) {
+  let hit = false;
+  for (let pass = 0; pass < 3; pass++) {
+    let pHit = false;
+    if (MV_ON && Math.abs(x + 144) < 55 && Math.abs(z - 76) < 65) {
+      for (const v of MV_VILLAS) {
+        let dx = x - v.x, dz = z - v.z;
+        if (dx * dx + dz * dz > 85) continue;
+        const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw);
+        let lx = dx * cy - dz * sy, lz = dx * sy + dz * cy, ly = y - v.y;
+        // (i) Villa deck + perimeter railings OBB (0.8m camera padding)
+        if (Math.abs(lx) < 4.50 && Math.abs(lz) < 4.30 && ly < 1.76 && ly > -3.5) {
+          const pxP = 4.50 - Math.abs(lx), pzP = 4.30 - Math.abs(lz), pyP = 1.76 - ly;
+          if (pyP <= pxP && pyP <= pzP) {
+            y = v.y + 1.77;
+          } else if (pxP <= pzP) {
+            lx = lx >= 0 ? 4.51 : -4.51;
+            x = v.x + lx * cy + lz * sy; z = v.z - lx * sy + lz * cy;
+          } else {
+            lz = lz >= 0 ? 4.31 : -4.31;
+            x = v.x + lx * cy + lz * sy; z = v.z - lx * sy + lz * cy;
+          }
+          pHit = hit = true;
+          dx = x - v.x; dz = z - v.z; ly = y - v.y;
+        }
+        // (ii) Octagon cabin cylinder + flared cedar-shingle roof cone
+        const rCol = flyVillaConeR(ly);
+        if (rCol > 0) {
+          const d = Math.hypot(dx, dz);
+          if (d < rCol) {
+            const penH = rCol - d;
+            const topY = flyVillaConeTopY(d);
+            const penY = topY - ly;
+            if (ly >= 2.20 && penY >= 0 && penY <= penH * 1.15) {
+              y = v.y + topY + 0.01;
+            } else {
+              const nx = d > 1e-4 ? dx / d : sy;
+              const nz = d > 1e-4 ? dz / d : cy;
+              x = v.x + nx * (rCol + 0.01);
+              z = v.z + nz * (rCol + 0.01);
+            }
+            pHit = hit = true;
+            dx = x - v.x; dz = z - v.z; ly = y - v.y;
+          }
+        }
+        // (iii) Beach villa wooden sand stairs (0.8m camera padding)
+        if (v.beach) {
+          lx = dx * cy - dz * sy; lz = dx * sy + dz * cy;
+          if (Math.abs(lx) < 2.05 && lz > 3.20 && lz < 6.65) {
+            const st = Math.max(0, Math.min(1, (lz - 3.50) / 2.35));
+            const stairTopY = v.y * (1 - st) + Math.max(0.4, ter(x, z)) * st + 0.90;
+            if (y < stairTopY) {
+              const pyP = stairTopY - y, pxP = 2.05 - Math.abs(lx), pzP = 6.65 - lz;
+              if (pyP <= pxP && pyP <= pzP) {
+                y = stairTopY + 0.01;
+              } else if (pxP <= pzP) {
+                lx = lx >= 0 ? 2.06 : -2.06;
+                x = v.x + lx * cy + lz * sy; z = v.z - lx * sy + lz * cy;
+              } else {
+                lz = 6.66;
+                x = v.x + lx * cy + lz * sy; z = v.z - lx * sy + lz * cy;
+              }
+              pHit = hit = true;
+            }
+          }
+        }
+      }
+      // (iv) Curving wooden jetty deck, support posts & T-branches (0.8m camera padding)
+      for (const s of MV_WALK_SEGS) {
+        const vx = s.bx - s.ax, vz = s.bz - s.az, l2 = vx * vx + vz * vz || 1;
+        const t = Math.max(0, Math.min(1, ((x - s.ax) * vx + (z - s.az) * vz) / l2));
+        const cx = s.ax + vx * t, cz = s.az + vz * t;
+        const dx = x - cx, dz = z - cz, d2 = dx * dx + dz * dz;
+        const rSeg = s.hw + 0.65;
+        if (d2 < rSeg * rSeg) {
+          const yTop = s.ya + (s.yb - s.ya) * t + 0.95;
+          if (y < yTop) {
+            const d = Math.sqrt(d2);
+            const penY = yTop - y, penH = rSeg - d;
+            if (penY <= penH) {
+              y = yTop + 0.01;
+            } else {
+              const invL = 1 / Math.sqrt(l2);
+              const nx = d > 1e-4 ? dx / d : -vz * invL;
+              const nz = d > 1e-4 ? dz / d : vx * invL;
+              x = cx + nx * (rSeg + 0.01);
+              z = cz + nz * (rSeg + 0.01);
+            }
+            pHit = hit = true;
+          }
+        }
+      }
+    }
+    // (v) Monoliths & palm trunks smooth radial push-out
+    for (const o of OBS) {
+      const dx = x - o.x, dz = z - o.z, d2 = dx * dx + dz * dz;
+      if (d2 < o.r * o.r && y < o.top && y > o.bot - 1.5) {
+        const d = Math.sqrt(d2);
+        const penY = o.top - y, penH = o.r - d;
+        if (penY <= penH) {
+          y = o.top + 0.01;
+        } else {
+          const nx = d > 1e-4 ? dx / d : 1;
+          const nz = d > 1e-4 ? dz / d : 0;
+          x = o.x + nx * (o.r + 0.01);
+          z = o.z + nz * (o.r + 0.01);
+        }
+        pHit = hit = true;
+      }
+    }
+    if (!pHit) break;
+  }
+  return { x, y, z, hit };
+}
+const solidF = (x, y, z) => y < FLY_WATER_MIN_Y || flyTerProbe(x, y, z).hit || hitObs(x, y, z);
 
 
 // ---- Cinematic: 4 shots, tap se skip ----
@@ -3990,9 +4186,60 @@ function walk(dt){
   const mx=(s*fx*forward+c*rx)*sp, mz=(c*fx*forward-s*rx)*sp;
   if(flyMode){
     const dy=(Math.sin(pitch)*fx*sf*dt)+(K.Space?sf*dt:0)-((K.ControlLeft||K.ControlRight)?sf*dt:0);
-    const n=Math.max(1,Math.ceil(Math.max(Math.hypot(mx,mz),Math.abs(dy))/.7));
-    for(let i=0;i<n;i++){const sx=mx/n,sz=mz/n,sy=dy/n;if(!solidF(px+sx,ey+sy,pz+sz)){px+=sx;pz+=sz;ey+=sy}else{if(!solidF(px+sx,ey,pz))px+=sx;if(!solidF(px,ey,pz+sz))pz+=sz;if(!solidF(px,ey+sy,pz))ey+=sy}}
-    if(solidF(px,ey,pz)&&ey<ter(px,pz)+1.2)ey=ter(px,pz)+1.2; ey=Math.max(-2,Math.min(290,ey));
+    const totalDist=Math.hypot(mx,dy,mz);
+    const n=Math.max(1,Math.ceil(totalDist/0.75));
+    const sx=mx/n, sy=dy/n, sz=mz/n;
+    for(let i=0;i<n;i++){
+      let nx=px+sx, ny=Math.max(FLY_WATER_MIN_Y,Math.min(290,ey+sy)), nz=pz+sz;
+      const tProbe=flyTerProbe(nx,ny,nz);
+      if(tProbe.hit){
+        const excess=tProbe.maxH-(ny-FLY_TER_CLEAR);
+        if(tProbe.slope>0.85 || excess>1.35){
+          const dot=sx*tProbe.nx+sz*tProbe.nz;
+          const tx=dot<0?sx-dot*tProbe.nx:sx;
+          const tz=dot<0?sz-dot*tProbe.nz:sz;
+          let cx=px+tx, cz=pz+tz, cy=ny;
+          let p2=flyTerProbe(cx,cy,cz);
+          if(p2.hit){ cx+=p2.nx*0.35; cz+=p2.nz*0.35; p2=flyTerProbe(cx,cy,cz); }
+          if(!p2.hit){ nx=cx; ny=cy; nz=cz; }
+          else {
+            const pV=flyTerProbe(px,ny,pz);
+            if(!pV.hit){ nx=px; nz=pz; }
+            else { nx=px+pV.nx*0.25; nz=pz+pV.nz*0.25; ny=ey; }
+          }
+        } else {
+          ny=Math.max(ny,tProbe.maxH+FLY_TER_CLEAR);
+        }
+      }
+      const res=resolveFlyStructures(nx,ny,nz);
+      nx=res.x; ny=Math.max(FLY_WATER_MIN_Y,Math.min(290,res.y)); nz=res.z;
+      const pFinal=flyTerProbe(nx,ny,nz);
+      if(pFinal.hit){
+        const excF=pFinal.maxH-(ny-FLY_TER_CLEAR);
+        if(excF<=1.35 && pFinal.slope<=0.85){
+          ny=Math.max(ny,pFinal.maxH+FLY_TER_CLEAR);
+        } else {
+          nx=px; nz=pz;
+          ny=Math.max(FLY_WATER_MIN_Y,Math.min(290,ey+Math.max(0,sy)));
+        }
+      }
+      px=nx; ey=ny; pz=nz;
+    }
+    ey=Math.max(FLY_WATER_MIN_Y,Math.min(290,ey));
+    const pEnd=flyTerProbe(px,ey,pz);
+    if(pEnd.hit){
+      for(let k=0;k<6;k++){
+        const pk=flyTerProbe(px,ey,pz);
+        if(!pk.hit) break;
+        if(pk.slope<=0.85 && pk.maxH-(ey-FLY_TER_CLEAR)<=2.5){
+          ey=Math.min(290,pk.maxH+FLY_TER_CLEAR); break;
+        }
+        px+=pk.nx*0.55; pz+=pk.nz*0.55;
+      }
+      if(flyTerProbe(px,ey,pz).hit) ey=Math.min(290,Math.max(ey,flyTer(px,pz)+FLY_TER_CLEAR));
+    }
+    const rEnd=resolveFlyStructures(px,ey,pz);
+    px=rEnd.x; ey=Math.max(FLY_WATER_MIN_Y,Math.min(290,rEnd.y)); pz=rEnd.z;
   } else {
     const h0=gnd(px,pz), ok=(x,z)=>!railHit(x,z)&&Math.hypot(x,z)<470&&gnd(x,z)>-5.5&&gnd(x,z)-h0<.8*Math.hypot(x-px,z-pz)+.05&&ter(x,z)<38&&!hitObs(x,ey,z);
     if(ok(px+mx,pz+mz)){px+=mx;pz+=mz}else if(ok(px+mx,pz))px+=mx;else if(ok(px,pz+mz))pz+=mz;
@@ -4794,9 +5041,9 @@ if(/[?&]profile/.test(location.search)){const iv=setInterval(()=>{if(on){clearIn
   try {
     if (window.__LD) __LD.set(0.08, 'Loading pre-baked 3D world');
     const [bTer, bMono, bN, bF, bPL, iAlbN, iAlbG, iShad, iC, iZ, iWave] = await Promise.all([
-      loadBuf('./assets/terrain.bin.z?v=wf4', 'Loading 3D terrain mesh'),
+      loadBuf('./assets/terrain.bin.z?v=mtn5', 'Loading 3D terrain mesh'),
       loadBuf('./assets/monoliths.bin.z', 'Loading 3D monolith meshes'),
-      loadBuf('./assets/tN.f16.z?v=wf4', 'Loading terrain normals'),
+      loadBuf('./assets/tN.f16.z?v=mtn5', 'Loading terrain normals'),
       loadBuf('./assets/tF.f16.z', 'Loading horizon normals'),
       loadBuf('./assets/tPL.f16.z', 'Loading NASA Jupiter & rings'),
       loadImg('./assets/tAlbN.webp', 'Loading night landscape'),
@@ -4816,6 +5063,17 @@ if(/[?&]profile/.test(location.search)){const iv=setInterval(()=>{if(on){clearIn
       terVAO = gl.createVertexArray(); gl.bindVertexArray(terVAO);
       const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, vData, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      const nr = new Float32Array(nv * 3);
+      for (let i = 0; i < ni; i += 3) {
+        const a = iData[i] * 3, b = iData[i + 1] * 3, c = iData[i + 2] * 3;
+        const ux = vData[b] - vData[a], uy = vData[b + 1] - vData[a + 1], uz = vData[b + 2] - vData[a + 2];
+        const wx = vData[c] - vData[a], wy = vData[c + 1] - vData[a + 1], wz = vData[c + 2] - vData[a + 2];
+        let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
+        if (y < 0) { x = -x; y = -y; z = -z; }
+        for (const k of [a, b, c]) { nr[k] += x; nr[k + 1] += y; nr[k + 2] += z; }
+      }
+      const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, nr, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 12, 0);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iData, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
       terCnt = ni;
@@ -4839,6 +5097,7 @@ if(/[?&]profile/.test(location.search)){const iv=setInterval(()=>{if(on){clearIn
         const h11 = f16to32(f16u[((iz + 1) * 1536 + ix + 1) * 4]);
         return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
       };
+      liveTer = wfTer;
       buildVolumetricWaterfall(wfTer);
     }
     // Upload Monolith 3D Mesh VAO (vec3 pos, vec3 nor, vec2 mat/ao)
